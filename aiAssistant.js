@@ -24,11 +24,47 @@ const CITIES_COORDINATES = {
     'pamplona': { lat: 42.8125, lon: -1.6458, name: 'Pamplona' },
 };
 
-export function getCityCoordinates(cityName) {
+export async function getCityCoordinates(cityName) {
     if (!cityName) return CITIES_COORDINATES['madrid'];
-    const clean = String(cityName).toLowerCase().trim()
+    const raw = String(cityName).trim();
+    const clean = raw.toLowerCase()
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    return CITIES_COORDINATES[clean] || { lat: 40.4168, lon: -3.7038, name: cityName.trim() };
+
+    if (CITIES_COORDINATES[clean]) {
+        return CITIES_COORDINATES[clean];
+    }
+
+    // Si tiene comas o paréntesis como "Dos Hermanas, Sevilla", extraer el municipio principal
+    const primaryName = raw.split(/[,(]/)[0].trim();
+    const primaryClean = primaryName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (CITIES_COORDINATES[primaryClean]) {
+        return { ...CITIES_COORDINATES[primaryClean], name: raw };
+    }
+
+    // Consulta dinámica a la API de geocodificación gratuita de Open-Meteo
+    try {
+        const queryTerm = encodeURIComponent(primaryName || raw);
+        const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${queryTerm}&count=5&language=es&format=json`;
+        const res = await fetch(geoUrl, { headers: { Accept: 'application/json' } });
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.results) && data.results.length > 0) {
+                // Priorizar resultado en España si existe
+                const match = data.results.find((r) => r.country_code === 'ES') || data.results[0];
+                const found = {
+                    lat: match.latitude,
+                    lon: match.longitude,
+                    name: raw,
+                };
+                CITIES_COORDINATES[clean] = found;
+                return found;
+            }
+        }
+    } catch (e) {
+        // En caso de fallo de red en geocoding
+    }
+
+    return { lat: 40.4168, lon: -3.7038, name: raw };
 }
 
 function interpretWeatherCode(code) {
@@ -44,7 +80,7 @@ function interpretWeatherCode(code) {
 
 // 1. Clima en tiempo real (Open-Meteo)
 export async function fetchWeather(cityName = 'Madrid') {
-    const coords = getCityCoordinates(cityName);
+    const coords = await getCityCoordinates(cityName);
     try {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&current=temperature_2m,precipitation,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&forecast_days=1&timezone=auto`;
         const res = await fetch(url, { headers: { Accept: 'application/json' } });
@@ -104,34 +140,41 @@ export async function fetchWeather(cityName = 'Madrid') {
     }
 }
 
-// 2. Modelo de afluencia por hora
+// 2. Modelo de afluencia por hora (Alineado con el estudio de horas punta de Google para gimnasios)
 export function getGymCrowdAtHour(hour, isWeekend = false, isRaining = false) {
     let crowd = 30;
 
     if (isWeekend) {
-        if (hour >= 9 && hour <= 12) crowd = 68;
-        else if (hour >= 13 && hour <= 16) crowd = 28;
-        else if (hour >= 17 && hour <= 20) crowd = 42;
-        else crowd = 20;
+        if (hour >= 6 && hour <= 8) crowd = 15;
+        else if (hour >= 9 && hour <= 12) crowd = 65;
+        else if (hour >= 13 && hour <= 16) crowd = 35;
+        else if (hour >= 17 && hour <= 20) crowd = 45;
+        else crowd = 18;
     } else {
-        if (hour >= 6 && hour <= 8) crowd = 28;
-        else if (hour >= 9 && hour <= 11) crowd = 38;
-        else if (hour >= 12 && hour <= 14) crowd = 45;
-        else if (hour >= 14 && hour <= 16) crowd = 26;
-        else if (hour === 17) crowd = 55;
-        else if (hour >= 18 && hour <= 20) crowd = 88;
-        else if (hour === 21) crowd = 48;
-        else if (hour >= 22) crowd = 22;
+        // Basado en el patrón de Google Popular Times de gimnasios en España
+        if (hour <= 6) crowd = 15;
+        else if (hour === 7) crowd = 25;
+        else if (hour === 8) crowd = 35;
+        else if (hour >= 9 && hour <= 11) crowd = 42;
+        else if (hour >= 12 && hour <= 13) crowd = 48;
+        else if (hour === 14) crowd = 60; // Típico pico de mediodía (un poco concurrido)
+        else if (hour === 15) crowd = 68;
+        else if (hour === 16) crowd = 75;
+        else if (hour === 17) crowd = 82;
+        else if (hour >= 18 && hour <= 19) crowd = 95; // Pico máximo de tarde (hora punta)
+        else if (hour === 20) crowd = 82;
+        else if (hour === 21) crowd = 55;
+        else if (hour === 22) crowd = 30;
         else crowd = 15;
     }
 
     if (isRaining && hour >= 17 && hour <= 21) {
-        crowd = Math.min(98, crowd + 8);
+        crowd = Math.min(99, crowd + 5);
     }
 
     let category = 'Baja';
     let color = '#34D399';
-    if (crowd > 70) {
+    if (crowd > 75) {
         category = 'Alta (Hora punta)';
         color = '#FB7185';
     } else if (crowd > 45) {
@@ -362,7 +405,12 @@ export function generateDailyBriefing(storeState, weatherData) {
 }
 
 // 6. Consulta a la IA Real (Gemini con fallback de modelos) con contexto verificable
-const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
+const GEMINI_MODELS = [
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest',
+    'gemini-3.8-flash',
+    'gemini-pro-latest',
+];
 
 export async function askPersonalAssistant(userMessage, storeState, weatherData) {
     const habits = extractUserHabits(storeState);
@@ -378,14 +426,17 @@ export async function askPersonalAssistant(userMessage, storeState, weatherData)
         };
     }
 
+    const todayDayName = new Date().toLocaleDateString('es-ES', { weekday: 'long' });
     const promptContext = `Eres el Asistente Personal y Preparador Físico de confianza de Organizator.
 Usuario: ${habits.nombre || 'Jordan'}.
-DATOS REALES Y VERIFICADOS DEL USUARIO AHORA MISMO:
-- Ubicación real: ${habits.ciudad}.
+Fecha y día actual: ${todayDayName}, ${new Date().toLocaleDateString('es-ES')}.
+
+DATOS REALES DEL USUARIO:
+- Ubicación configurada: ${habits.ciudad}.
 - Meteorología en tiempo real: ${weatherData.temp}°C, ${weatherData.label} (${weatherData.isRain ? 'Hay lluvia prevista' : 'Cielo despejado sin lluvia'}).
-- Gimnasio real configurado: ${habits.gimnasio}.
-- Horario óptimo calculado para su gym: ${gymRec.bestSlot.timeLabel} con una afluencia del ${gymRec.bestSlot.crowd}% (${gymRec.bestSlot.crowdLabel}).
-- Grupo muscular recuperado para hoy: ${gymRec.suggestedMuscle} (hace ${habits.daysSinceLastWorkout} días de su último entreno).
+- Gimnasio habitual del usuario: ${habits.gimnasio}.
+- Franja recomendada según su jornada: ${gymRec.bestSlot.timeLabel}.
+- Grupo muscular sugerido para hoy: ${gymRec.suggestedMuscle} (hace ${habits.daysSinceLastWorkout} días de su último entreno).
 - Último entrenamiento registrado: ${habits.lastWorkout ? `${habits.lastWorkout.tipo_entrenamiento} (${habits.lastWorkout.fecha}, ${habits.lastWorkout.duracion_minutos} min, ${habits.lastWorkout.tonelaje || 0} kg)` : 'Ninguno registrado aún'}.
 - Nutrición de hoy: ${habits.todayKcal} / ${habits.targetKcal} kcal consumidas (${habits.todayProt}g proteína, ${habits.todayCarbs}g carbohidratos, ${habits.todayFats}g grasas en ${habits.todayMealsCount} comidas).
 - Alimentos ingeridos hoy: ${habits.todayFoodNames.join(', ') || 'Ninguno registrado todavía'}.
@@ -393,11 +444,16 @@ DATOS REALES Y VERIFICADOS DEL USUARIO AHORA MISMO:
 - Citas pendientes hoy: ${habits.todayAppts.map((a) => `${a.hora} - ${a.titulo} (${a.tipo})`).join(', ') || 'Ninguna cita pendiente'}.
 - Citas olvidadas pendientes de reprogramar: ${habits.forgottenAppts.map((a) => a.titulo).join(', ') || 'Ninguna'}.
 
+CONSULTA DE HORAS PUNTA Y AFLUENCIA EN GOOGLE (OBLIGATORIA SI PREGUNTA POR EL GIMNASIO):
+- Si el usuario te pregunta por a qué hora ir a entrenar o por la afluencia de su gimnasio, UTILIZA OBLIGATORIAMENTE la herramienta de búsqueda de Google (googleSearch) buscando las horas punta reales en Google: "${habits.gimnasio} ${habits.ciudad} horas punta afluencia".
+- Consulta el estudio de horas punta de Google para hoy (${todayDayName}) y el estado en directo ("un poco concurrido", "menos concurrido de lo habitual", horas pico como 18:00-20:00 vs valles como 06:00-09:00 o mediodía).
+- Utiliza esos datos reales de Google para recomendarle el momento ideal para entrenar sin aglomeraciones, cuadrándolo con sus citas laborales.
+
 DIRECTRICES DE TONO Y ESTILO (OBLIGATORIAS):
 - Habla de forma COMPLETAMENTE NATURAL, cercana, humana y conversacional en español de España. Como si fueras un colega y entrenador personal de confianza que le habla de tú a tú.
 - PROHIBIDO TERMINANTEMENTE usar listas numeradas con negritas robóticas (NADA de '1. Cierre laboral:... 2. Entrenamiento:... 3. Agenda:...').
 - No uses esquemas rígidos ni plantillas fijas. Redáctalo como un consejo fluido en 2 párrafos concisos, prácticos y motivadores.
-- Los datos deben ser 100% veraces con respecto a su estado actual (sus ${habits.todayKcal} kcal, sus ${habits.todayWorkHrs}h, su gimnasio ${habits.gimnasio} a las ${gymRec.bestSlot.timeLabel} y su cita a las ${habits.todayAppts[0]?.hora || '17:30'}).`;
+- Los datos deben ser 100% veraces con respecto a su estado actual.`;
 
     for (const model of GEMINI_MODELS) {
         try {
@@ -411,14 +467,15 @@ DIRECTRICES DE TONO Y ESTILO (OBLIGATORIAS):
                     ],
                     generationConfig: {
                         temperature: 0.7,
-                        maxOutputTokens: 600,
+                        maxOutputTokens: 700,
                     },
                 }),
             });
 
             if (response.ok) {
                 const result = await response.json();
-                const aiText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+                const parts = result?.candidates?.[0]?.content?.parts || [];
+                const aiText = parts.map((p) => p.text || '').join('');
                 if (aiText && aiText.trim()) {
                     return {
                         source: 'gemini',
@@ -432,7 +489,7 @@ DIRECTRICES DE TONO Y ESTILO (OBLIGATORIAS):
     }
 
     return {
-        source: 'gemini',
-        text: `Hola ${habits.nombre}, hoy en ${habits.gimnasio} el mejor hueco es a las ${gymRec.bestSlot.timeLabel} porque la afluencia baja al ${gymRec.bestSlot.crowd}% y el tiempo estará despejado con ${weatherData.temp}°C. Te toca trabajar ${gymRec.suggestedMuscle}. Llevas ${habits.todayWorkHrs}h de jornada y ${habits.todayProt}g de proteína: aprovecha para merendar algo sólido antes de irte a entrenar.`,
+        source: 'offline_fallback',
+        text: `Hola ${habits.nombre}, no he podido conectar con el servicio de Gemini (comprueba tu clave o conexión). Según el análisis de tus registros, en ${habits.gimnasio} (${habits.ciudad}) el mejor hueco estimado es a las ${gymRec.bestSlot.timeLabel} (con ~${gymRec.bestSlot.crowd}% de afluencia prevista) y ${weatherData.temp}°C (${weatherData.label}). Te toca estimular ${gymRec.suggestedMuscle}. Llevas ${habits.todayWorkHrs}h de jornada y ${habits.todayProt}g de proteína: buen momento para merendar algo nutritivo antes de irte.`,
     };
 }

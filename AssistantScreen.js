@@ -336,13 +336,15 @@ export default function AssistantScreen({ onNavigate }) {
                                         styles.sourceBadge,
                                         currentResponse.source === 'gemini' && styles.sourceBadgeGemini,
                                         currentResponse.source === 'config_required' && styles.sourceBadgeConfig,
+                                        currentResponse.source === 'offline_fallback' && styles.sourceBadgeOffline,
                                     ]}>
                                         <Text style={[
                                             styles.sourceBadgeText,
                                             currentResponse.source === 'gemini' && { color: '#34D399' },
                                             currentResponse.source === 'config_required' && { color: '#F59E0B' },
+                                            currentResponse.source === 'offline_fallback' && { color: '#94A3B8' },
                                         ]}>
-                                            {currentResponse.source === 'gemini' ? 'Google Gemini 2.0 Flash' : 'Aviso de configuración'}
+                                            {currentResponse.source === 'gemini' ? 'Google Gemini AI' : currentResponse.source === 'config_required' ? 'Aviso de configuración' : 'Motor local (Sin conexión con Gemini)'}
                                         </Text>
                                     </View>
                                     <Text style={styles.resultTime}>{currentResponse.timestamp}</Text>
@@ -653,6 +655,10 @@ const styles = StyleSheet.create({
     sourceBadgeConfig: {
         borderColor: 'rgba(245, 158, 11, 0.4)',
         backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    },
+    sourceBadgeOffline: {
+        borderColor: 'rgba(148, 163, 184, 0.4)',
+        backgroundColor: 'rgba(148, 163, 184, 0.1)',
     },
     sourceBadgeText: { fontSize: 11, fontWeight: '700', color: '#A1A1AA' },
     resultTime: { color: '#71717A', fontSize: 11 },
