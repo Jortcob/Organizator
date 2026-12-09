@@ -7,6 +7,7 @@ import {
     SafeAreaView,
     StatusBar,
     Platform,
+    ActivityIndicator,
 } from 'react-native';
 import DashboardScreen from './DashboardScreen';
 import AnalyticsScreen from './AnalyticsScreen';
@@ -17,8 +18,14 @@ import WorkoutScreen from './WorkoutScreen';
 import CalendarScreen from './CalendarScreen';
 import ProfileScreen from './ProfileScreen';
 import AssistantScreen from './AssistantScreen';
+import AuthOnboardingScreen from './AuthOnboardingScreen';
 import CelebrationOverlay from './CelebrationOverlay';
-import { subscribeGoalCelebration } from './dataStore';
+import {
+    subscribeGoalCelebration,
+    getAuthSession,
+    subscribeAuth,
+    getStoreState,
+} from './dataStore';
 
 const BOTTOM_TABS = [
     { id: 'dashboard', label: 'Inicio', icon: '🏠' },
@@ -29,11 +36,46 @@ const BOTTOM_TABS = [
 ];
 
 export default function App() {
+    const [checkingAuth, setCheckingAuth] = useState(true);
+    const [authSession, setAuthSession] = useState(null);
+    const [onboardingPending, setOnboardingPending] = useState(false);
+    const [onboardingStep, setOnboardingStep] = useState(1);
     const [currentScreen, setCurrentScreen] = useState('dashboard');
     const [celebration, setCelebration] = useState({ visible: false, goalTitle: '', message: '' });
 
+    const refreshAuthProfileState = async (session) => {
+        if (!session) {
+            setOnboardingPending(false);
+            setOnboardingStep(1);
+            return;
+        }
+        const st = await getStoreState(true);
+        const p = st?.profile || {};
+        setOnboardingPending(p.onboarding_completed === false);
+        setOnboardingStep(p.onboarding_step || 1);
+    };
+
     useEffect(() => {
-        const unsub = subscribeGoalCelebration((payload) => {
+        let mounted = true;
+        getAuthSession().then(async (session) => {
+            if (!mounted) return;
+            await refreshAuthProfileState(session);
+            setAuthSession(session);
+            setCheckingAuth(false);
+        });
+
+        const unsubAuth = subscribeAuth(async (session) => {
+            if (!mounted) return;
+            setAuthSession(session);
+            if (session) {
+                await refreshAuthProfileState(session);
+            } else {
+                setOnboardingPending(false);
+                setCurrentScreen('dashboard');
+            }
+        });
+
+        const unsubCelebration = subscribeGoalCelebration((payload) => {
             if (payload) {
                 setCelebration({
                     visible: true,
@@ -42,7 +84,12 @@ export default function App() {
                 });
             }
         });
-        return unsub;
+
+        return () => {
+            mounted = false;
+            unsubAuth();
+            unsubCelebration();
+        };
     }, []);
 
     const renderScreen = () => {
@@ -69,6 +116,40 @@ export default function App() {
                 return <DashboardScreen onNavigate={setCurrentScreen} />;
         }
     };
+
+    if (checkingAuth) {
+        return (
+            <SafeAreaView style={styles.safeContainer}>
+                <StatusBar barStyle="light-content" backgroundColor="#000000" />
+                <View style={styles.loadingAuthWrap}>
+                    <ActivityIndicator color="#38BDF8" size="large" />
+                </View>
+            </SafeAreaView>
+        );
+    }
+
+    if (!authSession || onboardingPending || currentScreen === 'onboarding') {
+        const isResumingOnboarding = !!authSession && (onboardingPending || currentScreen === 'onboarding');
+        return (
+            <SafeAreaView style={styles.safeContainer}>
+                <StatusBar barStyle="light-content" backgroundColor="#000000" />
+                <AuthOnboardingScreen
+                    initialView={isResumingOnboarding ? 'onboarding' : 'auth'}
+                    initialStep={onboardingStep}
+                    onAuthenticated={async () => {
+                        const s = await getAuthSession();
+                        setAuthSession(s);
+                        await refreshAuthProfileState(s);
+                        setCurrentScreen('dashboard');
+                    }}
+                    onCompletedOnboarding={() => {
+                        setOnboardingPending(false);
+                        setCurrentScreen('dashboard');
+                    }}
+                />
+            </SafeAreaView>
+        );
+    }
 
     const isModuleScreen = ['work', 'finance', 'meal', 'workout'].includes(currentScreen);
 
@@ -173,5 +254,11 @@ const styles = StyleSheet.create({
     navLabelActive: {
         color: '#FAFAFA',
         fontWeight: '700',
+    },
+    loadingAuthWrap: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        backgroundColor: '#000000',
     },
 });

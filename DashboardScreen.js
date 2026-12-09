@@ -183,6 +183,25 @@ export default function DashboardScreen({ onNavigate }) {
                         </View>
                     </View>
 
+                    {/* Recordatorio suave si el usuario saltó el perfil inicial */}
+                    {storeState?.profile?.onboarding_skipped && (
+                        <TouchableOpacity
+                            style={styles.onboardingReminder}
+                            activeOpacity={0.8}
+                            onPress={() => onNavigate && onNavigate('onboarding')}
+                        >
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.onboardingReminderTitle}>
+                                    ✨ Personaliza tu IA ({storeState.profile.onboarding_step || 1}/4)
+                                </Text>
+                                <Text style={styles.onboardingReminderSub}>
+                                    Completa tus datos de economía, dieta o entreno cuando quieras para afinar tus recomendaciones.
+                                </Text>
+                            </View>
+                            <Text style={styles.onboardingReminderArrow}>›</Text>
+                        </TouchableOpacity>
+                    )}
+
                     {/* TARJETA ASISTENTE PERSONAL 360° */}
                     <TouchableOpacity
                         style={styles.assistantBanner}
@@ -418,6 +437,33 @@ const styles = StyleSheet.create({
         fontSize: 28,
         fontWeight: '700',
         letterSpacing: -0.5,
+    },
+    onboardingReminder: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'rgba(56, 189, 248, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(56, 189, 248, 0.3)',
+        borderRadius: 16,
+        padding: 14,
+        marginBottom: 16,
+        gap: 10,
+    },
+    onboardingReminderTitle: {
+        color: '#38BDF8',
+        fontSize: 13.5,
+        fontWeight: '700',
+        marginBottom: 2,
+    },
+    onboardingReminderSub: {
+        color: '#A1A1AA',
+        fontSize: 12,
+        lineHeight: 16,
+    },
+    onboardingReminderArrow: {
+        color: '#38BDF8',
+        fontSize: 22,
+        fontWeight: '600',
     },
     assistantBanner: {
         backgroundColor: '#111114',

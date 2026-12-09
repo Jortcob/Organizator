@@ -217,6 +217,34 @@ export default function FinanceScreen({ onNavigate }) {
                         </View>
                     </View>
 
+                    {(Number(storeState.profile?.saldo_disponible) > 0 ||
+                        Number(storeState.profile?.ingresos_fijos) > 0 ||
+                        Number(storeState.profile?.gastos_fijos) > 0) && (
+                        <View style={styles.baseProfileCard}>
+                            <Text style={styles.baseProfileTitle}>Tu base económica configurada</Text>
+                            <View style={styles.baseProfileRow}>
+                                <View style={styles.baseCol}>
+                                    <Text style={styles.baseLbl}>Saldo inicial</Text>
+                                    <Text style={styles.baseVal}>
+                                        {Number(storeState.profile?.saldo_disponible || 0).toLocaleString('es-ES')} €
+                                    </Text>
+                                </View>
+                                <View style={styles.baseCol}>
+                                    <Text style={styles.baseLbl}>Ingresos fijos</Text>
+                                    <Text style={[styles.baseVal, { color: '#34D399' }]}>
+                                        +{Number(storeState.profile?.ingresos_fijos || 0).toLocaleString('es-ES')} €
+                                    </Text>
+                                </View>
+                                <View style={styles.baseCol}>
+                                    <Text style={styles.baseLbl}>Gastos fijos</Text>
+                                    <Text style={[styles.baseVal, { color: '#FB7185' }]}>
+                                        -{Number(storeState.profile?.gastos_fijos || 0).toLocaleString('es-ES')} €
+                                    </Text>
+                                </View>
+                            </View>
+                        </View>
+                    )}
+
                     {/* Filtros */}
                     <View style={styles.filterRow}>
                         {[
@@ -453,6 +481,19 @@ const styles = StyleSheet.create({
     splitLabel: { color: '#71717A', fontSize: 12, marginBottom: 2 },
     splitValue: { fontSize: 16, fontWeight: '700' },
     splitSub: { color: '#71717A', fontSize: 11, marginTop: 2 },
+    baseProfileCard: {
+        backgroundColor: '#111114',
+        borderRadius: 16,
+        padding: 14,
+        borderWidth: 1,
+        borderColor: '#232329',
+        marginBottom: 14,
+    },
+    baseProfileTitle: { color: '#A1A1AA', fontSize: 11.5, fontWeight: '700', marginBottom: 10 },
+    baseProfileRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+    baseCol: { flex: 1, alignItems: 'center', backgroundColor: '#18181C', borderRadius: 10, paddingVertical: 8 },
+    baseLbl: { color: '#71717A', fontSize: 10.5 },
+    baseVal: { color: '#FAFAFA', fontSize: 13.5, fontWeight: '700', marginTop: 2 },
     filterRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
     filterBtn: {
         paddingVertical: 7,

@@ -185,6 +185,33 @@ export function getGymCrowdAtHour(hour, isWeekend = false, isRaining = false) {
     return { crowd, category, color };
 }
 
+function parseHourSimple(hhmm, fallback) {
+    if (!hhmm || !String(hhmm).includes(':')) return fallback;
+    const h = parseInt(String(hhmm).split(':')[0], 10);
+    return !isNaN(h) && h >= 0 && h <= 23 ? h : fallback;
+}
+
+function getAgeFromBirthDate(fechaNacimiento) {
+    if (!fechaNacimiento) return null;
+    const str = String(fechaNacimiento).trim();
+    let d = null;
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
+        const [day, month, year] = str.split('/').map(Number);
+        d = new Date(year, month - 1, day);
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+        const [year, month, day] = str.split('-').map(Number);
+        d = new Date(year, month - 1, day);
+    } else {
+        d = new Date(str);
+    }
+    if (!d || isNaN(d.getTime())) return null;
+    const today = new Date();
+    let age = today.getFullYear() - d.getFullYear();
+    const m = today.getMonth() - d.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < d.getDate())) age -= 1;
+    return age >= 12 && age <= 110 ? age : null;
+}
+
 // 3. Extracción de datos reales y hábitos del usuario
 export function extractUserHabits(storeState) {
     if (!storeState) return null;
@@ -230,7 +257,7 @@ export function extractUserHabits(storeState) {
         daysSinceLastWorkout = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
     }
 
-    const lastWorkoutType = lastWorkout?.tipo_entrenamiento || 'Fuerza';
+    const lastWorkoutType = lastWorkout?.tipo_entrenamiento || profile.rutina_tipo || 'Fuerza';
     let suggestedMuscle = 'Torso';
     if (lastWorkoutType.toLowerCase().includes('torso') || lastWorkoutType.toLowerCase().includes('pecho')) {
         suggestedMuscle = 'Pierna / Cadena posterior';
@@ -261,10 +288,58 @@ export function extractUserHabits(storeState) {
     });
 
     return {
-        nombre: profile.nombre || 'Superhombre',
+        nombre: profile.nombre || 'Usuario',
+        apellidos: profile.apellidos || '',
+        edad: getAgeFromBirthDate(profile.fecha_nacimiento),
+        sexo: profile.sexo || 'hombre',
+        provincia: profile.provincia || '',
         ciudad: profile.ciudad || 'Madrid',
         gimnasio: profile.gimnasio_nombre || 'Basic-Fit Centro',
         horarioPreferido: profile.horario_preferido_gym || 'tarde',
+        nivelActividad: profile.nivel_actividad || 'moderado',
+        horasSueno: Number(profile.horas_sueno) || 7.5,
+        horaDespertar: profile.hora_despertar || '07:30',
+        horaDormir: profile.hora_dormir || '23:30',
+        prioridadPrincipal: profile.prioridad_principal || 'equilibrio',
+
+        // Trabajo y economía
+        situacionLaboral: profile.situacion_laboral || 'asalariado',
+        horarioLaboralInicio: profile.horario_laboral_inicio || '09:00',
+        horarioLaboralFin: profile.horario_laboral_fin || '18:00',
+        jornadaPartida: !!profile.jornada_partida,
+        diasLaborables: profile.dias_laborables || 'L-V',
+        precioHora: Number(profile.precio_hora) || 0,
+        ingresosFijos: Number(profile.ingresos_fijos) || 0,
+        gastosFijos: Number(profile.gastos_fijos) || 0,
+        saldoDisponible: Number(profile.saldo_disponible) || 0,
+        metaAhorroMensual: Number(profile.objetivo_ahorro_mensual) || 0,
+        presupuestoComidaSemanal: Number(profile.presupuesto_comida_semanal) || 0,
+
+        // Dieta y biometría
+        pesoActual: Number(profile.peso_actual) || 0,
+        alturaCm: Number(profile.altura_cm) || 0,
+        pesoObjetivo: Number(profile.peso_objetivo) || 0,
+        comidasAlDia: Number(profile.comidas_al_dia) || 4,
+        objetivoNutricional: profile.objetivo_nutricional || 'mantenimiento',
+        tipoDieta: profile.tipo_dieta || 'omnivora',
+        alergias: profile.alergias_intolerancias || '',
+        objetivoAguaLitros: Number(profile.objetivo_agua_litros) || 2.5,
+        objetivoProt: Number(profile.objetivo_proteina_g) || 150,
+        objetivoCarbs: Number(profile.objetivo_carbohidratos_g) || 250,
+        objetivoGrasas: Number(profile.objetivo_grasas_g) || 75,
+
+        // Entrenamiento
+        deportes: Array.isArray(profile.deportes_practicados) ? profile.deportes_practicados : ['Gimnasio / Fuerza'],
+        nivelExperiencia: profile.nivel_experiencia || 'intermedio',
+        frecuenciaEntrenos: Number(profile.objetivo_entrenos_semanales) || 4,
+        duracionSesion: Number(profile.duracion_sesion_minutos) || 60,
+        materialDisponible: profile.material_disponible || 'gimnasio_comercial',
+        rutinaTipo: profile.rutina_tipo || '',
+        rutinaDetalle: profile.rutina_detalle || '',
+        recordsPersonales: profile.records_personales || '',
+        lesiones: profile.lesiones_limitaciones || '',
+
+        // Actividad hoy
         todayKcal: Math.round(todayKcal),
         todayProt: Math.round(todayProt),
         todayCarbs: Math.round(todayCarbs),
@@ -299,12 +374,14 @@ export function calculateGymRecommendation(storeState, weatherData) {
         }
     });
 
-    const workEndHour = 18;
-    const startH = Math.max(8, currentHour);
+    const workStartHour = parseHourSimple(habits?.horarioLaboralInicio, 9);
+    const workEndHour = parseHourSimple(habits?.horarioLaboralFin, 18);
+    const startH = Math.max(6, currentHour);
     const candidateSlots = [];
 
     for (let h = startH; h <= 22; h++) {
-        const isFree = !busyHours.has(h) && (h >= workEndHour || h === 14 || h === 15);
+        const isDuringWork = !isWeekend && h >= workStartHour && h < workEndHour && h !== 14;
+        const isFree = !busyHours.has(h) && !isDuringWork;
         const crowdInfo = getGymCrowdAtHour(h, isWeekend, isRain);
         const hourlyWeather = weatherData?.hourly?.find((item) => item.hour === h) || {
             temp: weatherData?.temp || 18,
@@ -427,33 +504,40 @@ export async function askPersonalAssistant(userMessage, storeState, weatherData)
     }
 
     const todayDayName = new Date().toLocaleDateString('es-ES', { weekday: 'long' });
-    const promptContext = `Eres el Asistente Personal y Preparador Físico de confianza de Organizator.
-Usuario: ${habits.nombre || 'Jordan'}.
+    const promptContext = `Eres el Asistente Personal, Asesor Financiero y Preparador Físico de confianza de Organizator.
+Usuario: ${habits.nombre}${habits.apellidos ? ` ${habits.apellidos}` : ''}${habits.edad ? ` (${habits.edad} años, ${habits.sexo})` : ''}.
 Fecha y día actual: ${todayDayName}, ${new Date().toLocaleDateString('es-ES')}.
 
-DATOS REALES DEL USUARIO:
-- Ubicación configurada: ${habits.ciudad}.
+PERFIL COMPLETO DEL USUARIO:
+- Ubicación: ${habits.ciudad}${habits.provincia ? ` (${habits.provincia})` : ''}.
 - Meteorología en tiempo real: ${weatherData.temp}°C, ${weatherData.label} (${weatherData.isRain ? 'Hay lluvia prevista' : 'Cielo despejado sin lluvia'}).
-- Gimnasio habitual del usuario: ${habits.gimnasio}.
-- Franja recomendada según su jornada: ${gymRec.bestSlot.timeLabel}.
-- Grupo muscular sugerido para hoy: ${gymRec.suggestedMuscle} (hace ${habits.daysSinceLastWorkout} días de su último entreno).
-- Último entrenamiento registrado: ${habits.lastWorkout ? `${habits.lastWorkout.tipo_entrenamiento} (${habits.lastWorkout.fecha}, ${habits.lastWorkout.duracion_minutos} min, ${habits.lastWorkout.tonelaje || 0} kg)` : 'Ninguno registrado aún'}.
+- Estilo de vida: Actividad diaria ${habits.nivelActividad}, duerme ~${habits.horasSueno}h (${habits.horaDespertar} - ${habits.horaDormir}), prioridad principal: ${habits.prioridadPrincipal}.
+- Situación y horario laboral: ${habits.situacionLaboral}, horario ${habits.horarioLaboralInicio}-${habits.horarioLaboralFin} (${habits.diasLaborables}${habits.jornadaPartida ? ', jornada partida' : ''})${habits.precioHora > 0 ? `, tarifa ${habits.precioHora} €/h` : ''}.
+- Economía declarada: ${habits.ingresosFijos > 0 ? `Ingresos fijos ${habits.ingresosFijos} €/mes, ` : ''}${habits.gastosFijos > 0 ? `gastos fijos ${habits.gastosFijos} €/mes, ` : ''}${habits.saldoDisponible > 0 ? `saldo inicial ${habits.saldoDisponible} €, ` : ''}${habits.metaAhorroMensual > 0 ? `meta ahorro ${habits.metaAhorroMensual} €/mes` : 'sin meta de ahorro fijada'}.
+- Biometría y dieta: ${habits.pesoActual > 0 ? `${habits.pesoActual} kg` : 'peso no indicado'}${habits.alturaCm > 0 ? `, ${habits.alturaCm} cm` : ''}${habits.pesoObjetivo > 0 ? `, objetivo ${habits.pesoObjetivo} kg` : ''}. Meta: ${habits.objetivoNutricional}, ${habits.comidasAlDia} comidas/día, dieta ${habits.tipoDieta}${habits.alergias ? ` (evita: ${habits.alergias})` : ''}.
+- Objetivos diarios de macros: ${habits.targetKcal} kcal (${habits.objetivoProt}g prot, ${habits.objetivoCarbs}g carbos, ${habits.objetivoGrasas}g grasas, ${habits.objetivoAguaLitros}L agua).
+- Deportes y entrenamiento: ${habits.deportes.join(', ')} (nivel ${habits.nivelExperiencia}, ${habits.frecuenciaEntrenos} días/semana, ~${habits.duracionSesion} min/sesión, entorno: ${habits.materialDisponible}).
+- Gimnasio habitual: ${habits.gimnasio} (preferencia: ${habits.horarioPreferido}).
+- Rutina habitual: ${habits.rutinaTipo}${habits.rutinaDetalle ? ` (${habits.rutinaDetalle})` : ''}.
+- Récords personales (PRs): ${habits.recordsPersonales || 'No especificados aún'}.
+- Lesiones o limitaciones: ${habits.lesiones || 'Ninguna reportada'}.
+
+DATOS REGISTRADOS HOY:
+- Curva de afluencia estimada hoy para su gym: ${gymRec.slots.map((s) => `${s.timeLabel}:${s.crowd}%`).join(', ')}.
+- Franja recomendada hoy según su horario y agenda: ${gymRec.bestSlot.timeLabel} (~${gymRec.bestSlot.crowd}% afluencia).
+- Grupo muscular sugerido hoy: ${gymRec.suggestedMuscle} (${habits.daysSinceLastWorkout === 999 ? 'sin registros previos' : `hace ${habits.daysSinceLastWorkout} días de su último entreno`}).
+- Último entrenamiento: ${habits.lastWorkout ? `${habits.lastWorkout.tipo_entrenamiento} (${habits.lastWorkout.fecha}, ${habits.lastWorkout.duracion_minutos} min, ${habits.lastWorkout.tonelaje || 0} kg)` : 'Ninguno registrado aún'}.
 - Nutrición de hoy: ${habits.todayKcal} / ${habits.targetKcal} kcal consumidas (${habits.todayProt}g proteína, ${habits.todayCarbs}g carbohidratos, ${habits.todayFats}g grasas en ${habits.todayMealsCount} comidas).
 - Alimentos ingeridos hoy: ${habits.todayFoodNames.join(', ') || 'Ninguno registrado todavía'}.
-- Jornada laboral hoy: ${habits.todayWorkHrs} horas registradas.
+- Jornada laboral hoy: ${habits.todayWorkHrs}h registradas. Gastos hoy: ${habits.todayExpenses} €.
 - Citas pendientes hoy: ${habits.todayAppts.map((a) => `${a.hora} - ${a.titulo} (${a.tipo})`).join(', ') || 'Ninguna cita pendiente'}.
-- Citas olvidadas pendientes de reprogramar: ${habits.forgottenAppts.map((a) => a.titulo).join(', ') || 'Ninguna'}.
-
-CONSULTA DE HORAS PUNTA Y AFLUENCIA EN GOOGLE (OBLIGATORIA SI PREGUNTA POR EL GIMNASIO):
-- Si el usuario te pregunta por a qué hora ir a entrenar o por la afluencia de su gimnasio, UTILIZA OBLIGATORIAMENTE la herramienta de búsqueda de Google (googleSearch) buscando las horas punta reales en Google: "${habits.gimnasio} ${habits.ciudad} horas punta afluencia".
-- Consulta el estudio de horas punta de Google para hoy (${todayDayName}) y el estado en directo ("un poco concurrido", "menos concurrido de lo habitual", horas pico como 18:00-20:00 vs valles como 06:00-09:00 o mediodía).
-- Utiliza esos datos reales de Google para recomendarle el momento ideal para entrenar sin aglomeraciones, cuadrándolo con sus citas laborales.
+- Citas olvidadas: ${habits.forgottenAppts.map((a) => a.titulo).join(', ') || 'Ninguna'}.
 
 DIRECTRICES DE TONO Y ESTILO (OBLIGATORIAS):
 - Habla de forma COMPLETAMENTE NATURAL, cercana, humana y conversacional en español de España. Como si fueras un colega y entrenador personal de confianza que le habla de tú a tú.
 - PROHIBIDO TERMINANTEMENTE usar listas numeradas con negritas robóticas (NADA de '1. Cierre laboral:... 2. Entrenamiento:... 3. Agenda:...').
 - No uses esquemas rígidos ni plantillas fijas. Redáctalo como un consejo fluido en 2 párrafos concisos, prácticos y motivadores.
-- Los datos deben ser 100% veraces con respecto a su estado actual.`;
+- Adapta siempre tus recomendaciones a sus alergias, lesiones, horario laboral real, nivel de experiencia y objetivos declarados.`;
 
     for (const model of GEMINI_MODELS) {
         try {

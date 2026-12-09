@@ -9,53 +9,101 @@ import {
     Alert,
     ActivityIndicator,
 } from 'react-native';
-import { supabase } from './supabase';
-import { getStoreState, updateProfileAndGoals } from './dataStore';
+import { getStoreState, updateProfileAndGoals, logoutUser, getAuthSession } from './dataStore';
 
 export default function ProfileScreen({ onNavigate }) {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [savedBanner, setSavedBanner] = useState(false);
 
+    // 1/4 Generales
     const [nombre, setNombre] = useState('');
+    const [apellidos, setApellidos] = useState('');
+    const [fechaNacimiento, setFechaNacimiento] = useState('');
+    const [telefono, setTelefono] = useState('');
+    const [provincia, setProvincia] = useState('');
+    const [ciudad, setCiudad] = useState('Madrid');
+    const [direccion, setDireccion] = useState('');
+
+    // Objetivos anillos
     const [objetivoCalorico, setObjetivoCalorico] = useState('2400');
     const [objetivoHoras, setObjetivoHoras] = useState('40');
     const [objetivoAhorro, setObjetivoAhorro] = useState('1500');
     const [objetivoEntrenos, setObjetivoEntrenos] = useState('4');
     const [avisoEntreno, setAvisoEntreno] = useState('30');
 
+    // 2/4 Economía y jornada
+    const [ingresosFijos, setIngresosFijos] = useState('0');
+    const [gastosFijos, setGastosFijos] = useState('0');
+    const [saldoDisponible, setSaldoDisponible] = useState('0');
+    const [precioHora, setPrecioHora] = useState('0');
+    const [horarioInicio, setHorarioInicio] = useState('09:00');
+    const [horarioFin, setHorarioFin] = useState('18:00');
+
+    // 3/4 Dieta y biometría
+    const [pesoActual, setPesoActual] = useState('0');
+    const [alturaCm, setAlturaCm] = useState('0');
+    const [pesoObjetivo, setPesoObjetivo] = useState('0');
+    const [comidasAlDia, setComidasAlDia] = useState('4');
+    const [alergias, setAlergias] = useState('');
+
+    // 4/4 Entrenamiento
+    const [rutinaTipo, setRutinaTipo] = useState('Torso / Pierna');
+    const [rutinaDetalle, setRutinaDetalle] = useState('');
+    const [recordsPersonales, setRecordsPersonales] = useState('');
+    const [lesiones, setLesiones] = useState('');
+
     // Configuración Asistente e IA
-    const [ciudad, setCiudad] = useState('Madrid');
     const [gimnasioNombre, setGimnasioNombre] = useState('Basic-Fit Centro');
     const [horarioPreferido, setHorarioPreferido] = useState('tarde');
     const [geminiApiKey, setGeminiApiKey] = useState('');
 
-    // Estado opcional de sesión Supabase
+    // Estado de sesión
     const [userEmail, setUserEmail] = useState(null);
-    const [authEmail, setAuthEmail] = useState('');
-    const [authPassword, setAuthPassword] = useState('');
-    const [authOpen, setAuthOpen] = useState(false);
 
     useEffect(() => {
         async function load() {
             const state = await getStoreState(true);
             const p = state.profile || {};
             setNombre(p.nombre || '');
+            setApellidos(p.apellidos || '');
+            setFechaNacimiento(p.fecha_nacimiento || '');
+            setTelefono(p.telefono || '');
+            setProvincia(p.provincia || '');
+            setCiudad(p.ciudad || 'Madrid');
+            setDireccion(p.direccion || '');
+
             setObjetivoCalorico(String(p.objetivo_calorico_diario ?? '2400'));
             setObjetivoHoras(String(p.objetivo_horas_semanales ?? '40'));
             setObjetivoAhorro(String(p.objetivo_ahorro_mensual ?? '1500'));
             setObjetivoEntrenos(String(p.objetivo_entrenos_semanales ?? '4'));
             setAvisoEntreno(String(p.aviso_entreno_minutos ?? '30'));
-            setCiudad(p.ciudad || 'Madrid');
+
+            setIngresosFijos(String(p.ingresos_fijos ?? '0'));
+            setGastosFijos(String(p.gastos_fijos ?? '0'));
+            setSaldoDisponible(String(p.saldo_disponible ?? '0'));
+            setPrecioHora(String(p.precio_hora ?? '0'));
+            setHorarioInicio(p.horario_laboral_inicio || '09:00');
+            setHorarioFin(p.horario_laboral_fin || '18:00');
+
+            setPesoActual(String(p.peso_actual ?? '0'));
+            setAlturaCm(String(p.altura_cm ?? '0'));
+            setPesoObjetivo(String(p.peso_objetivo ?? '0'));
+            setComidasAlDia(String(p.comidas_al_dia ?? '4'));
+            setAlergias(p.alergias_intolerancias || '');
+
+            setRutinaTipo(p.rutina_tipo || 'Torso / Pierna');
+            setRutinaDetalle(p.rutina_detalle || '');
+            setRecordsPersonales(p.records_personales || '');
+            setLesiones(p.lesiones_limitaciones || '');
+
             setGimnasioNombre(p.gimnasio_nombre || 'Basic-Fit Centro');
             setHorarioPreferido(p.horario_preferido_gym || 'tarde');
             setGeminiApiKey(p.gemini_api_key || '');
 
-            try {
-                const { data: { user } } = await supabase.auth.getUser();
-                if (user?.email) setUserEmail(user.email);
-            } catch {
-                // Sesión local
+            const session = await getAuthSession();
+            if (session?.email || p.correo) {
+                setUserEmail(session?.email || p.correo);
             }
             setLoading(false);
         }
@@ -67,12 +115,37 @@ export default function ProfileScreen({ onNavigate }) {
             setSaving(true);
             await updateProfileAndGoals({
                 nombre: nombre.trim(),
+                apellidos: apellidos.trim(),
+                fecha_nacimiento: fechaNacimiento.trim(),
+                telefono: telefono.trim(),
+                provincia: provincia.trim(),
+                ciudad: ciudad.trim() || 'Madrid',
+                direccion: direccion.trim(),
+
                 objetivo_calorico_diario: parseFloat(objetivoCalorico) || 0,
                 objetivo_horas_semanales: parseFloat(objetivoHoras) || 0,
                 objetivo_ahorro_mensual: parseFloat(objetivoAhorro) || 0,
                 objetivo_entrenos_semanales: parseInt(objetivoEntrenos, 10) || 0,
                 aviso_entreno_minutos: parseInt(avisoEntreno, 10) || 30,
-                ciudad: ciudad.trim() || 'Madrid',
+
+                ingresos_fijos: parseFloat(ingresosFijos) || 0,
+                gastos_fijos: parseFloat(gastosFijos) || 0,
+                saldo_disponible: parseFloat(saldoDisponible) || 0,
+                precio_hora: parseFloat(precioHora) || 0,
+                horario_laboral_inicio: horarioInicio.trim() || '09:00',
+                horario_laboral_fin: horarioFin.trim() || '18:00',
+
+                peso_actual: parseFloat(pesoActual) || 0,
+                altura_cm: parseFloat(alturaCm) || 0,
+                peso_objetivo: parseFloat(pesoObjetivo) || 0,
+                comidas_al_dia: parseInt(comidasAlDia, 10) || 4,
+                alergias_intolerancias: alergias.trim(),
+
+                rutina_tipo: rutinaTipo.trim(),
+                rutina_detalle: rutinaDetalle.trim(),
+                records_personales: recordsPersonales.trim(),
+                lesiones_limitaciones: lesiones.trim(),
+
                 gimnasio_nombre: gimnasioNombre.trim() || 'Basic-Fit Centro',
                 horario_preferido_gym: horarioPreferido,
                 gemini_api_key: geminiApiKey.trim(),
@@ -86,32 +159,8 @@ export default function ProfileScreen({ onNavigate }) {
         }
     };
 
-    const handleSignIn = async () => {
-        if (!authEmail.trim() || !authPassword) {
-            Alert.alert('Campos requeridos', 'Introduce tu correo y contraseña.');
-            return;
-        }
-        try {
-            setSaving(true);
-            const { data, error } = await supabase.auth.signInWithPassword({
-                email: authEmail.trim(),
-                password: authPassword,
-            });
-            if (error) throw error;
-            setUserEmail(data.user?.email || authEmail.trim());
-            setAuthOpen(false);
-            await getStoreState(true);
-            Alert.alert('Conectado', 'Tu cuenta está sincronizada con la nube.');
-        } catch (err) {
-            Alert.alert('Error al iniciar sesión', err.message);
-        } finally {
-            setSaving(false);
-        }
-    };
-
     const handleSignOut = async () => {
-        await supabase.auth.signOut();
-        setUserEmail(null);
+        await logoutUser();
     };
 
     if (loading) {
@@ -146,17 +195,264 @@ export default function ProfileScreen({ onNavigate }) {
                         Ajusta tus objetivos para que los anillos y consejos se adapten a ti. Si dejas un objetivo en 0, se ocultará.
                     </Text>
 
-                    {/* Tarjeta Perfil */}
+                    {/* Tarjeta Perfil General */}
                     <View style={styles.card}>
                         <Text style={styles.cardTitle}>Sobre ti</Text>
-                        <Text style={styles.label}>Tu nombre (opcional)</Text>
-                        <TextInput
-                            style={styles.input}
-                            value={nombre}
-                            onChangeText={setNombre}
-                            placeholder="Ej. Carlos"
-                            placeholderTextColor="#52525B"
-                        />
+                        <View style={styles.row2}>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Nombre</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={nombre}
+                                    onChangeText={setNombre}
+                                    placeholder="Ej. Javier"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Apellidos</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={apellidos}
+                                    onChangeText={setApellidos}
+                                    placeholder="Tus apellidos"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                        </View>
+                        <View style={styles.row2}>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Fecha de nacimiento</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={fechaNacimiento}
+                                    onChangeText={setFechaNacimiento}
+                                    placeholder="DD/MM/AAAA"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Teléfono</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={telefono}
+                                    onChangeText={setTelefono}
+                                    placeholder="600 123 456"
+                                    placeholderTextColor="#52525B"
+                                    keyboardType="phone-pad"
+                                />
+                            </View>
+                        </View>
+                        <View style={styles.row2}>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Provincia</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={provincia}
+                                    onChangeText={setProvincia}
+                                    placeholder="Sevilla"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Ciudad (clima real)</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={ciudad}
+                                    onChangeText={setCiudad}
+                                    placeholder="Dos Hermanas"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                        </View>
+                        <View style={styles.inputGroupLast}>
+                            <Text style={styles.label}>Dirección</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={direccion}
+                                onChangeText={setDireccion}
+                                placeholder="Calle, número..."
+                                placeholderTextColor="#52525B"
+                            />
+                        </View>
+                    </View>
+
+                    {/* Tarjeta Economía y Jornada */}
+                    <View style={styles.card}>
+                        <Text style={styles.cardTitle}>Economía y jornada</Text>
+                        <View style={styles.row2}>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Ingresos fijos (€/mes)</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    keyboardType="numeric"
+                                    value={ingresosFijos}
+                                    onChangeText={setIngresosFijos}
+                                    placeholder="0"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Gastos fijos (€/mes)</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    keyboardType="numeric"
+                                    value={gastosFijos}
+                                    onChangeText={setGastosFijos}
+                                    placeholder="0"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                        </View>
+                        <View style={styles.row2}>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Saldo disponible (€)</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    keyboardType="numeric"
+                                    value={saldoDisponible}
+                                    onChangeText={setSaldoDisponible}
+                                    placeholder="0"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Precio €/hora</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    keyboardType="numeric"
+                                    value={precioHora}
+                                    onChangeText={setPrecioHora}
+                                    placeholder="0"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                        </View>
+                        <View style={styles.row2}>
+                            <View style={[styles.inputGroupLast, { flex: 1 }]}>
+                                <Text style={styles.label}>Horario inicio</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={horarioInicio}
+                                    onChangeText={setHorarioInicio}
+                                    placeholder="09:00"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                            <View style={[styles.inputGroupLast, { flex: 1 }]}>
+                                <Text style={styles.label}>Horario fin</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    value={horarioFin}
+                                    onChangeText={setHorarioFin}
+                                    placeholder="18:00"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                        </View>
+                    </View>
+
+                    {/* Tarjeta Biometría, Dieta y Entreno */}
+                    <View style={styles.card}>
+                        <Text style={styles.cardTitle}>Dieta y Entrenamiento</Text>
+                        <View style={styles.row2}>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Peso actual (kg)</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    keyboardType="numeric"
+                                    value={pesoActual}
+                                    onChangeText={setPesoActual}
+                                    placeholder="75"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Altura (cm)</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    keyboardType="numeric"
+                                    value={alturaCm}
+                                    onChangeText={setAlturaCm}
+                                    placeholder="178"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                        </View>
+                        <View style={styles.row2}>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Peso objetivo (kg)</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    keyboardType="numeric"
+                                    value={pesoObjetivo}
+                                    onChangeText={setPesoObjetivo}
+                                    placeholder="72"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                            <View style={[styles.inputGroup, { flex: 1 }]}>
+                                <Text style={styles.label}>Comidas al día</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    keyboardType="numeric"
+                                    value={comidasAlDia}
+                                    onChangeText={setComidasAlDia}
+                                    placeholder="4"
+                                    placeholderTextColor="#52525B"
+                                />
+                            </View>
+                        </View>
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Alergias o alimentos evitados</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={alergias}
+                                onChangeText={setAlergias}
+                                placeholder="Ninguna"
+                                placeholderTextColor="#52525B"
+                            />
+                        </View>
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Rutina habitual</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={rutinaTipo}
+                                onChangeText={setRutinaTipo}
+                                placeholder="Torso / Pierna, PPL..."
+                                placeholderTextColor="#52525B"
+                            />
+                        </View>
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Detalle de ejercicios / días</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={rutinaDetalle}
+                                onChangeText={setRutinaDetalle}
+                                placeholder="Lunes torso, miércoles pierna..."
+                                placeholderTextColor="#52525B"
+                            />
+                        </View>
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Récords personales (PRs)</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={recordsPersonales}
+                                onChangeText={setRecordsPersonales}
+                                placeholder="Press Banca 85kg | Sentadilla 110kg..."
+                                placeholderTextColor="#52525B"
+                            />
+                        </View>
+                        <View style={styles.inputGroupLast}>
+                            <Text style={styles.label}>Lesiones o molestias</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={lesiones}
+                                onChangeText={setLesiones}
+                                placeholder="Ninguna"
+                                placeholderTextColor="#52525B"
+                            />
+                        </View>
                     </View>
 
                     {/* Tarjeta Objetivos */}
@@ -232,17 +528,6 @@ export default function ProfileScreen({ onNavigate }) {
                         </Text>
 
                         <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Tu ciudad (clima y temperatura en tiempo real)</Text>
-                            <TextInput
-                                style={styles.input}
-                                value={ciudad}
-                                onChangeText={setCiudad}
-                                placeholder="Madrid, Barcelona, Valencia, Sevilla..."
-                                placeholderTextColor="#52525B"
-                            />
-                        </View>
-
-                        <View style={styles.inputGroup}>
                             <Text style={styles.label}>Tu gimnasio habitual</Text>
                             <TextInput
                                 style={styles.input}
@@ -286,7 +571,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 secureTextEntry
                             />
                             <Text style={styles.helpText}>
-                                Organizator incluye un motor de hábitos y asistente experto integrado sin coste. Si configuras una clave de Google AI Studio, activarás Gemini 2.0 Flash para respuestas extendidas.
+                                Organizator usa esta clave o la de tu archivo .env para conectar con Google Gemini AI.
                             </Text>
                         </View>
                     </View>
@@ -306,69 +591,26 @@ export default function ProfileScreen({ onNavigate }) {
                         {saving ? (
                             <ActivityIndicator color="#000000" />
                         ) : (
-                            <Text style={styles.saveBtnText}>Guardar objetivos</Text>
+                            <Text style={styles.saveBtnText}>Guardar perfil y objetivos</Text>
                         )}
                     </TouchableOpacity>
 
-                    {/* Sincronización en la nube (Opcional) */}
+                    {/* Cuenta y sesión */}
                     <View style={styles.cloudCard}>
                         <View style={styles.cloudHeader}>
                             <View>
-                                <Text style={styles.cardTitle}>Sincronización en la nube</Text>
+                                <Text style={styles.cardTitle}>Tu cuenta</Text>
                                 <Text style={styles.cloudSub}>
                                     {userEmail
-                                        ? `Conectado como ${userEmail}`
-                                        : 'Modo local activo. Inicia sesión si quieres sincronizar con Supabase.'}
+                                        ? `Sesión iniciada como ${userEmail}`
+                                        : 'Sesión activa'}
                                 </Text>
                             </View>
                         </View>
 
-                        {userEmail ? (
-                            <TouchableOpacity style={styles.secondaryBtn} onPress={handleSignOut}>
-                                <Text style={styles.secondaryBtnText}>Cerrar sesión</Text>
-                            </TouchableOpacity>
-                        ) : !authOpen ? (
-                            <TouchableOpacity
-                                style={styles.secondaryBtn}
-                                onPress={() => setAuthOpen(true)}
-                            >
-                                <Text style={styles.secondaryBtnText}>Conectar cuenta</Text>
-                            </TouchableOpacity>
-                        ) : (
-                            <View style={styles.authForm}>
-                                <TextInput
-                                    style={[styles.input, { marginBottom: 10 }]}
-                                    placeholder="Correo electrónico"
-                                    placeholderTextColor="#52525B"
-                                    autoCapitalize="none"
-                                    keyboardType="email-address"
-                                    value={authEmail}
-                                    onChangeText={setAuthEmail}
-                                />
-                                <TextInput
-                                    style={[styles.input, { marginBottom: 12 }]}
-                                    placeholder="Contraseña"
-                                    placeholderTextColor="#52525B"
-                                    secureTextEntry
-                                    value={authPassword}
-                                    onChangeText={setAuthPassword}
-                                />
-                                <View style={styles.authBtnsRow}>
-                                    <TouchableOpacity
-                                        style={[styles.secondaryBtn, { flex: 1 }]}
-                                        onPress={() => setAuthOpen(false)}
-                                    >
-                                        <Text style={styles.secondaryBtnText}>Cancelar</Text>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                        style={[styles.saveBtn, { flex: 1, marginTop: 0, paddingVertical: 12 }]}
-                                        onPress={handleSignIn}
-                                    >
-                                        <Text style={styles.saveBtnText}>Entrar</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            </View>
-                        )}
+                        <TouchableOpacity style={styles.logoutBtn} onPress={handleSignOut}>
+                            <Text style={styles.logoutBtnText}>Cerrar sesión</Text>
+                        </TouchableOpacity>
                     </View>
                 </View>
             </ScrollView>
@@ -558,5 +800,22 @@ const styles = StyleSheet.create({
     authBtnsRow: {
         flexDirection: 'row',
         gap: 10,
+    },
+    row2: {
+        flexDirection: 'row',
+        gap: 10,
+    },
+    logoutBtn: {
+        backgroundColor: 'rgba(251, 113, 133, 0.14)',
+        borderRadius: 12,
+        paddingVertical: 12,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: 'rgba(251, 113, 133, 0.35)',
+    },
+    logoutBtnText: {
+        color: '#FDA4AF',
+        fontSize: 13.5,
+        fontWeight: '700',
     },
 });

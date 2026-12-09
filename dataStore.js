@@ -1,6 +1,11 @@
 import { supabase } from './supabase';
 
-const STORAGE_KEY = '@organizator_store_v1';
+const LEGACY_STORAGE_KEY = '@organizator_store_v1';
+const SESSION_KEY = '@organizator_auth_session_v1';
+const USERS_KEY = '@organizator_users_registry_v1';
+
+const getUserStorageKey = (email) =>
+    `@organizator_store_user_${String(email || 'default').trim().toLowerCase()}`;
 
 const getTodayStr = () => new Date().toISOString().split('T')[0];
 
@@ -10,7 +15,166 @@ const daysAgoStr = (days) => {
     return d.toISOString().split('T')[0];
 };
 
-// Estado inicial realista la primera vez que se abre la app
+export function calculateAge(fechaNacimiento) {
+    if (!fechaNacimiento) return 28;
+    const str = String(fechaNacimiento).trim();
+    let d = null;
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
+        const [day, month, year] = str.split('/').map(Number);
+        d = new Date(year, month - 1, day);
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+        const [year, month, day] = str.split('-').map(Number);
+        d = new Date(year, month - 1, day);
+    } else {
+        d = new Date(str);
+    }
+    if (!d || isNaN(d.getTime())) return 28;
+    const today = new Date();
+    let age = today.getFullYear() - d.getFullYear();
+    const m = today.getMonth() - d.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < d.getDate())) age -= 1;
+    return age >= 12 && age <= 110 ? age : 28;
+}
+
+export function calculateNutritionTargets(profile = {}) {
+    const peso = Number(profile.peso_actual) || 75;
+    const altura = Number(profile.altura_cm) || 175;
+    const pesoObj = Number(profile.peso_objetivo) || peso;
+    const age = calculateAge(profile.fecha_nacimiento);
+    const sexo = String(profile.sexo || 'hombre').toLowerCase();
+
+    let s = 5;
+    if (sexo === 'mujer') s = -161;
+    else if (sexo === 'otro') s = -78;
+
+    const tmb = Math.round(10 * peso + 6.25 * altura - 5 * age + s);
+
+    const activityFactors = {
+        sedentario: 1.25,
+        ligero: 1.4,
+        moderado: 1.55,
+        activo: 1.725,
+        muy_activo: 1.9,
+    };
+    const factor = activityFactors[profile.nivel_actividad] || 1.55;
+    const maintenance = Math.round(tmb * factor);
+
+    let obj = profile.objetivo_nutricional;
+    if (!obj) {
+        if (pesoObj < peso - 1) obj = 'definicion';
+        else if (pesoObj > peso + 1) obj = 'volumen';
+        else obj = 'mantenimiento';
+    }
+
+    let delta = 0;
+    if (obj === 'definicion') delta = -400;
+    else if (obj === 'volumen') delta = 300;
+
+    const targetKcal = Math.max(1350, Math.round((maintenance + delta) / 10) * 10);
+    const proteinFactor = obj === 'definicion' ? 2.1 : obj === 'volumen' ? 1.9 : 1.8;
+    const proteinG = Math.round(peso * proteinFactor);
+    const fatsG = Math.round(peso * 0.85);
+    const remainingKcal = Math.max(200, targetKcal - proteinG * 4 - fatsG * 9);
+    const carbsG = Math.round(remainingKcal / 4);
+
+    return {
+        tmb,
+        maintenance,
+        targetKcal,
+        proteinG,
+        carbsG,
+        fatsG,
+        inferredGoal: obj,
+    };
+}
+
+export const createDefaultProfile = () => ({
+    // 1/4 Generales y contexto IA
+    nombre: '',
+    apellidos: '',
+    fecha_nacimiento: '',
+    correo: '',
+    telefono: '',
+    provincia: '',
+    ciudad: 'Madrid',
+    direccion: '',
+    sexo: 'hombre',
+    nivel_actividad: 'moderado',
+    horas_sueno: 7.5,
+    hora_despertar: '07:30',
+    hora_dormir: '23:30',
+    prioridad_principal: 'equilibrio',
+
+    // 2/4 Economía y jornada laboral (opcionales)
+    situacion_laboral: 'asalariado',
+    ingresos_fijos: 0,
+    horario_laboral_inicio: '09:00',
+    horario_laboral_fin: '18:00',
+    jornada_partida: false,
+    horario_turno2_inicio: '',
+    horario_turno2_fin: '',
+    dias_laborables: 'L-V',
+    precio_hora: 0,
+    precio_hora_extra: 0,
+    saldo_disponible: 0,
+    objetivo_ahorro_mensual: 0,
+    gastos_fijos: 0,
+    presupuesto_comida_semanal: 0,
+    objetivo_horas_semanales: 40,
+
+    // 3/4 Dieta y biometría
+    comidas_al_dia: 4,
+    peso_actual: 0,
+    altura_cm: 0,
+    peso_objetivo: 0,
+    objetivo_nutricional: 'mantenimiento',
+    tipo_dieta: 'omnivora',
+    alergias_intolerancias: '',
+    objetivo_agua_litros: 2.5,
+    objetivo_calorico_diario: 2400,
+    objetivo_proteina_g: 150,
+    objetivo_carbohidratos_g: 250,
+    objetivo_grasas_g: 75,
+
+    // 4/4 Entrenamiento y rendimiento
+    deportes_practicados: ['Gimnasio / Fuerza'],
+    nivel_experiencia: 'intermedio',
+    objetivo_entrenos_semanales: 4,
+    duracion_sesion_minutos: 60,
+    material_disponible: 'gimnasio_comercial',
+    rutina_tipo: 'Torso / Pierna',
+    rutina_detalle: '',
+    records_personales: '',
+    pr_press_banca: '',
+    pr_sentadilla: '',
+    pr_peso_muerto: '',
+    pr_cardio: '',
+    lesiones_limitaciones: '',
+    gimnasio_nombre: 'Basic-Fit Centro',
+    horario_preferido_gym: 'tarde',
+    aviso_entreno_minutos: 30,
+
+    // Meta
+    gemini_api_key: '',
+    onboarding_completed: false,
+    onboarding_step: 1,
+    onboarding_skipped: false,
+});
+
+const createCleanUserState = (profileOverrides = {}) => ({
+    profile: {
+        ...createDefaultProfile(),
+        ...profileOverrides,
+    },
+    customFoods: [],
+    appointments: [],
+    workSessions: [],
+    transactions: [],
+    meals: [],
+    workouts: [],
+});
+
+// Estado inicial realista si se usa sin cuenta
 const createDefaultState = () => {
     const today = getTodayStr();
     const yesterday = daysAgoStr(1);
@@ -18,19 +182,7 @@ const createDefaultState = () => {
     const fiveDaysAgo = daysAgoStr(5);
 
     return {
-        profile: {
-            nombre: '',
-            aviso_entreno_minutos: 30,
-            // Objetivos configurables (si vale 0 o null, no se muestra su anillo)
-            objetivo_calorico_diario: 2400,
-            objetivo_horas_semanales: 40,
-            objetivo_ahorro_mensual: 1500,
-            objetivo_entrenos_semanales: 4,
-            ciudad: 'Madrid',
-            gimnasio_nombre: 'Basic-Fit, avenida Adolfo Suarez',
-            horario_preferido_gym: 'tarde',
-            gemini_api_key: '',
-        },
+        profile: createDefaultProfile(),
         customFoods: [],
         appointments: [
             {
@@ -311,25 +463,128 @@ function checkGoalCompletionTransition(prevState, nextState) {
     }
 }
 
-function readLocalStorage() {
+const memFallbackStorage = new Map();
+let activeAuthSession = null;
+const authListeners = new Set();
+
+function readStorageItem(key) {
     try {
         if (typeof window !== 'undefined' && window.localStorage) {
-            const raw = window.localStorage.getItem(STORAGE_KEY);
-            if (raw) {
-                const parsed = JSON.parse(raw);
-                const def = createDefaultState();
-                return {
-                    ...def,
-                    ...parsed,
-                    profile: {
-                        ...def.profile,
-                        ...(parsed.profile || {}),
-                        gimnasio_nombre: (parsed.profile?.gimnasio_nombre || def.profile.gimnasio_nombre),
-                    },
-                    customFoods: Array.isArray(parsed.customFoods) ? parsed.customFoods : [],
-                    appointments: Array.isArray(parsed.appointments) ? parsed.appointments : def.appointments,
-                };
+            return window.localStorage.getItem(key);
+        }
+    } catch (e) {
+        // Ignorar
+    }
+    return memFallbackStorage.get(key) || null;
+}
+
+function writeStorageItem(key, val) {
+    memFallbackStorage.set(key, val);
+    try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+            if (val === null || val === undefined) {
+                window.localStorage.removeItem(key);
+            } else {
+                window.localStorage.setItem(key, val);
             }
+        }
+    } catch (e) {
+        // Ignorar
+    }
+}
+
+function readUsersRegistry() {
+    try {
+        const raw = readStorageItem(USERS_KEY);
+        return raw ? JSON.parse(raw) : {};
+    } catch {
+        return {};
+    }
+}
+
+function writeUsersRegistry(reg) {
+    try {
+        writeStorageItem(USERS_KEY, JSON.stringify(reg));
+    } catch {
+        // Ignorar
+    }
+}
+
+function notifyAuthListeners() {
+    authListeners.forEach((fn) => {
+        try {
+            fn(activeAuthSession);
+        } catch (e) {
+            // ignorar
+        }
+    });
+}
+
+export function subscribeAuth(listener) {
+    authListeners.add(listener);
+    return () => authListeners.delete(listener);
+}
+
+export async function getAuthSession() {
+    if (activeAuthSession) return activeAuthSession;
+
+    try {
+        const raw = readStorageItem(SESSION_KEY);
+        if (raw) {
+            activeAuthSession = JSON.parse(raw);
+            return activeAuthSession;
+        }
+    } catch {
+        // Ignorar
+    }
+
+    try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user?.email) {
+            activeAuthSession = {
+                email: user.email.toLowerCase(),
+                userId: user.id,
+                mode: 'supabase',
+                loggedAt: new Date().toISOString(),
+            };
+            writeStorageItem(SESSION_KEY, JSON.stringify(activeAuthSession));
+            return activeAuthSession;
+        }
+    } catch {
+        // Sin sesión activa
+    }
+
+    return null;
+}
+
+function getActiveStorageKey() {
+    if (activeAuthSession?.email) {
+        return getUserStorageKey(activeAuthSession.email);
+    }
+    return LEGACY_STORAGE_KEY;
+}
+
+function readLocalStorage(storageKeyOverride = null) {
+    try {
+        const key = storageKeyOverride || getActiveStorageKey();
+        const raw = readStorageItem(key);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            const defProfile = createDefaultProfile();
+            return {
+                customFoods: [],
+                appointments: [],
+                workSessions: [],
+                transactions: [],
+                meals: [],
+                workouts: [],
+                ...parsed,
+                profile: {
+                    ...defProfile,
+                    ...(parsed.profile || {}),
+                    gimnasio_nombre: parsed.profile?.gimnasio_nombre || defProfile.gimnasio_nombre,
+                },
+            };
         }
     } catch (e) {
         // Sin localStorage disponible
@@ -337,14 +592,326 @@ function readLocalStorage() {
     return null;
 }
 
-function writeLocalStorage(state) {
+function writeLocalStorage(state, storageKeyOverride = null) {
     try {
-        if (typeof window !== 'undefined' && window.localStorage) {
-            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        }
+        const key = storageKeyOverride || getActiveStorageKey();
+        writeStorageItem(key, JSON.stringify(state));
     } catch (e) {
         // Sin localStorage disponible
     }
+}
+
+export async function registerBasicAccount({ nombre, correo, password }) {
+    const cleanName = String(nombre || '').trim();
+    const email = String(correo || '').trim().toLowerCase();
+    if (!cleanName) {
+        throw new Error('Introduce tu nombre.');
+    }
+    if (!email || !email.includes('@')) {
+        throw new Error('Introduce un correo electrónico válido.');
+    }
+    if (!password || String(password).length < 6) {
+        throw new Error('La contraseña debe tener al menos 6 caracteres.');
+    }
+
+    const registry = readUsersRegistry();
+    if (registry[email]) {
+        throw new Error('Ya existe una cuenta registrada con ese correo. Inicia sesión.');
+    }
+
+    const initialProfile = {
+        ...createDefaultProfile(),
+        nombre: cleanName,
+        correo: email,
+        onboarding_completed: false,
+        onboarding_step: 1,
+        onboarding_skipped: false,
+    };
+
+    let supabaseUserId = null;
+    try {
+        const { data, error } = await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+                data: {
+                    nombre: cleanName,
+                    organizator_profile: initialProfile,
+                },
+            },
+        });
+        if (error) {
+            const msg = String(error.message || '').toLowerCase();
+            if (msg.includes('already registered') || msg.includes('already exists')) {
+                throw new Error('Ese correo ya está registrado. Inicia sesión con tu contraseña.');
+            }
+        } else if (data?.user?.id) {
+            supabaseUserId = data.user.id;
+            if (data.session) {
+                try {
+                    await supabase.from('perfiles').upsert({
+                        id: data.user.id,
+                        nombre: cleanName,
+                        objetivo_calorico_diario: Number(initialProfile.objetivo_calorico_diario || 0),
+                        aviso_entreno_minutos: parseInt(initialProfile.aviso_entreno_minutos || 30, 10),
+                    });
+                } catch {
+                    // Ignorar si la tabla perfiles no permite upsert aún
+                }
+            }
+        }
+    } catch (err) {
+        if (err.message && err.message.includes('ya está registrado')) {
+            throw err;
+        }
+    }
+
+    registry[email] = {
+        email,
+        password: String(password),
+        userId: supabaseUserId,
+        createdAt: new Date().toISOString(),
+        profile: initialProfile,
+    };
+    writeUsersRegistry(registry);
+
+    activeAuthSession = {
+        email,
+        userId: supabaseUserId,
+        mode: supabaseUserId ? 'hybrid' : 'local',
+        loggedAt: new Date().toISOString(),
+    };
+    writeStorageItem(SESSION_KEY, JSON.stringify(activeAuthSession));
+
+    const cleanState = createCleanUserState(initialProfile);
+    memoryState = cleanState;
+    writeLocalStorage(memoryState, getUserStorageKey(email));
+    notifyListeners();
+    notifyAuthListeners();
+
+    return { session: activeAuthSession, profile: initialProfile };
+}
+
+export async function saveOnboardingProgress(profileUpdates = {}, { completed = false, skipped = false, nextStep = 1 } = {}) {
+    await getStoreState();
+    const merged = {
+        ...(memoryState?.profile || createDefaultProfile()),
+        ...profileUpdates,
+    };
+
+    // Recalcular objetivos si tiene peso y altura y no ha fijado manual
+    if (Number(merged.peso_actual) > 0 && Number(merged.altura_cm) > 0) {
+        const calc = calculateNutritionTargets(merged);
+        if (!profileUpdates.objetivo_calorico_diario) {
+            merged.objetivo_calorico_diario = calc.targetKcal;
+        }
+        merged.objetivo_proteina_g = calc.proteinG;
+        merged.objetivo_carbohidratos_g = calc.carbsG;
+        merged.objetivo_grasas_g = calc.fatsG;
+    }
+
+    merged.onboarding_step = nextStep;
+    merged.onboarding_completed = completed || skipped ? true : !!merged.onboarding_completed;
+    merged.onboarding_skipped = skipped;
+
+    const updated = await updateProfileAndGoals(merged);
+    notifyAuthListeners();
+    return updated;
+}
+
+export async function registerWithOnboarding(profileData, password) {
+    const email = String(profileData?.correo || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+        throw new Error('Introduce un correo electrónico válido.');
+    }
+    if (!password || String(password).length < 6) {
+        throw new Error('La contraseña debe tener al menos 6 caracteres.');
+    }
+
+    const registry = readUsersRegistry();
+    if (registry[email]) {
+        throw new Error('Ya existe una cuenta registrada con ese correo. Inicia sesión.');
+    }
+
+    // Calcular objetivos nutricionales automáticamente si aplica
+    const calc = calculateNutritionTargets(profileData);
+    const fullProfile = {
+        ...createDefaultProfile(),
+        ...profileData,
+        correo: email,
+        objetivo_calorico_diario: Number(profileData.objetivo_calorico_diario) > 0
+            ? Number(profileData.objetivo_calorico_diario)
+            : calc.targetKcal,
+        objetivo_proteina_g: Number(profileData.objetivo_proteina_g) > 0
+            ? Number(profileData.objetivo_proteina_g)
+            : calc.proteinG,
+        objetivo_carbohidratos_g: Number(profileData.objetivo_carbohidratos_g) > 0
+            ? Number(profileData.objetivo_carbohidratos_g)
+            : calc.carbsG,
+        objetivo_grasas_g: Number(profileData.objetivo_grasas_g) > 0
+            ? Number(profileData.objetivo_grasas_g)
+            : calc.fatsG,
+        onboarding_completed: true,
+    };
+
+    let supabaseUserId = null;
+    try {
+        const { data, error } = await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+                data: {
+                    nombre: fullProfile.nombre,
+                    organizator_profile: fullProfile,
+                },
+            },
+        });
+        if (error) {
+            const msg = String(error.message || '').toLowerCase();
+            if (msg.includes('already registered') || msg.includes('already exists')) {
+                throw new Error('Ese correo ya está registrado. Inicia sesión con tu contraseña.');
+            }
+        } else if (data?.user?.id) {
+            supabaseUserId = data.user.id;
+            if (data.session) {
+                try {
+                    await supabase.from('perfiles').upsert({
+                        id: data.user.id,
+                        nombre: fullProfile.nombre,
+                        objetivo_calorico_diario: Number(fullProfile.objetivo_calorico_diario || 0),
+                        aviso_entreno_minutos: parseInt(fullProfile.aviso_entreno_minutos || 30, 10),
+                    });
+                } catch {
+                    // Ignorar si la tabla perfiles no permite upsert aún
+                }
+            }
+        }
+    } catch (err) {
+        if (err.message && err.message.includes('ya está registrado')) {
+            throw err;
+        }
+        // Si falla la red, garantizamos registro local completo
+    }
+
+    registry[email] = {
+        email,
+        password: String(password),
+        userId: supabaseUserId,
+        createdAt: new Date().toISOString(),
+        profile: fullProfile,
+    };
+    writeUsersRegistry(registry);
+
+    activeAuthSession = {
+        email,
+        userId: supabaseUserId,
+        mode: supabaseUserId ? 'hybrid' : 'local',
+        loggedAt: new Date().toISOString(),
+    };
+    writeStorageItem(SESSION_KEY, JSON.stringify(activeAuthSession));
+
+    const cleanState = createCleanUserState(fullProfile);
+    memoryState = cleanState;
+    writeLocalStorage(memoryState, getUserStorageKey(email));
+    notifyListeners();
+    notifyAuthListeners();
+
+    return { session: activeAuthSession, profile: fullProfile };
+}
+
+export async function loginWithCredentials(emailInput, password) {
+    const email = String(emailInput || '').trim().toLowerCase();
+    if (!email || !password) {
+        throw new Error('Introduce tu correo y contraseña.');
+    }
+
+    const registry = readUsersRegistry();
+    const localRecord = registry[email];
+
+    let supaUser = null;
+    let supaError = null;
+    try {
+        const { data, error } = await supabase.auth.signInWithPassword({
+            email,
+            password,
+        });
+        if (!error && data?.user) {
+            supaUser = data.user;
+        } else {
+            supaError = error;
+        }
+    } catch (e) {
+        supaError = e;
+    }
+
+    if (!supaUser) {
+        if (!localRecord || localRecord.password !== String(password)) {
+            throw new Error(
+                supaError?.message?.toLowerCase().includes('invalid login')
+                    ? 'Correo o contraseña incorrectos.'
+                    : localRecord
+                        ? 'Contraseña incorrecta.'
+                        : 'No existe ninguna cuenta con ese correo. Pulsa en "Registrarse".'
+            );
+        }
+    }
+
+    const metaProfile = supaUser?.user_metadata?.organizator_profile || {};
+    const existingStore = readLocalStorage(getUserStorageKey(email));
+
+    const mergedProfile = {
+        ...createDefaultProfile(),
+        ...(localRecord?.profile || {}),
+        ...(existingStore?.profile || {}),
+        ...metaProfile,
+        correo: email,
+        onboarding_completed: true,
+    };
+
+    if (!localRecord) {
+        registry[email] = {
+            email,
+            password: String(password),
+            userId: supaUser?.id || null,
+            createdAt: new Date().toISOString(),
+            profile: mergedProfile,
+        };
+        writeUsersRegistry(registry);
+    }
+
+    activeAuthSession = {
+        email,
+        userId: supaUser?.id || localRecord?.userId || null,
+        mode: supaUser ? 'supabase' : 'local',
+        loggedAt: new Date().toISOString(),
+    };
+    writeStorageItem(SESSION_KEY, JSON.stringify(activeAuthSession));
+
+    memoryState = existingStore
+        ? { ...existingStore, profile: mergedProfile }
+        : createCleanUserState(mergedProfile);
+    writeLocalStorage(memoryState, getUserStorageKey(email));
+
+    if (supaUser) {
+        await syncFromSupabase();
+    }
+
+    notifyListeners();
+    notifyAuthListeners();
+    return activeAuthSession;
+}
+
+export async function logoutUser() {
+    activeAuthSession = null;
+    memoryState = null;
+    writeStorageItem(SESSION_KEY, null);
+    try {
+        await supabase.auth.signOut();
+    } catch {
+        // Ignorar error de red al cerrar sesión
+    }
+    notifyListeners();
+    notifyAuthListeners();
 }
 
 export function subscribeStore(listener) {
@@ -353,6 +920,10 @@ export function subscribeStore(listener) {
 }
 
 export async function getStoreState(forceRemote = false) {
+    if (!activeAuthSession) {
+        await getAuthSession();
+    }
+
     if (!memoryState) {
         const local = readLocalStorage();
         memoryState = local || createDefaultState();
@@ -386,6 +957,12 @@ export async function syncFromSupabase() {
         ]);
 
         const next = { ...memoryState };
+        const metaProfile = user.user_metadata?.organizator_profile || {};
+
+        next.profile = {
+            ...next.profile,
+            ...metaProfile,
+        };
 
         if (perfil) {
             next.profile = {
@@ -435,24 +1012,44 @@ async function getCurrentUserId() {
 
 export async function updateProfileAndGoals(updates) {
     await getStoreState();
+    const updatedProfile = {
+        ...memoryState.profile,
+        ...updates,
+    };
     memoryState = {
         ...memoryState,
-        profile: {
-            ...memoryState.profile,
-            ...updates,
-        },
+        profile: updatedProfile,
     };
     writeLocalStorage(memoryState);
+
+    if (activeAuthSession?.email) {
+        const registry = readUsersRegistry();
+        if (registry[activeAuthSession.email]) {
+            registry[activeAuthSession.email].profile = updatedProfile;
+            writeUsersRegistry(registry);
+        }
+    }
+
     notifyListeners();
 
     const userId = await getCurrentUserId();
     if (userId) {
-        await supabase.from('perfiles').upsert({
-            id: userId,
-            nombre: memoryState.profile.nombre,
-            objetivo_calorico_diario: Number(memoryState.profile.objetivo_calorico_diario || 0),
-            aviso_entreno_minutos: parseInt(memoryState.profile.aviso_entreno_minutos || 30, 10),
-        });
+        try {
+            await supabase.auth.updateUser({
+                data: {
+                    nombre: updatedProfile.nombre,
+                    organizator_profile: updatedProfile,
+                },
+            });
+            await supabase.from('perfiles').upsert({
+                id: userId,
+                nombre: updatedProfile.nombre,
+                objetivo_calorico_diario: Number(updatedProfile.objetivo_calorico_diario || 0),
+                aviso_entreno_minutos: parseInt(updatedProfile.aviso_entreno_minutos || 30, 10),
+            });
+        } catch {
+            // Persistencia local garantizada
+        }
     }
     return memoryState.profile;
 }

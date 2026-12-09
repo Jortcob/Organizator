@@ -70,6 +70,17 @@ export default function WorkScreen({ onNavigate }) {
         getStoreState(true).then((s) => {
             if (mounted) {
                 setSessions(s.workSessions || []);
+                const p = s.profile || {};
+                if (Number(p.precio_hora) > 0) {
+                    setHourlyRate(String(p.precio_hora));
+                    setManualRate(String(p.precio_hora));
+                }
+                if (Number(p.precio_hora_extra) > 0) {
+                    setExtraRateInput(String(p.precio_hora_extra));
+                }
+                if (p.horario_laboral_inicio) setT1Start(p.horario_laboral_inicio);
+                if (p.horario_laboral_fin && !p.jornada_partida) setT1End(p.horario_laboral_fin);
+                if (typeof p.jornada_partida === 'boolean') setIsSplitShift(p.jornada_partida);
                 setLoading(false);
             }
         });
