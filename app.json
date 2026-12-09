@@ -3,8 +3,14 @@
     "name": "Organizator",
     "slug": "organizator",
     "version": "1.0.0",
-    "orientation": "portrait",
-    "userInterfaceStyle": "dark",
-    "backgroundColor": "#000000"
+    "ios": {
+      "bundleIdentifier": "com.jiote.organizator"
+    },
+    "web": {
+      "bundler": "metro",
+      "display": "standalone",
+      "backgroundColor": "#ffffff",
+      "themeColor": "#000000"
+    }
   }
 }
