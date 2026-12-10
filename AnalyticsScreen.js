@@ -117,7 +117,7 @@ export default function AnalyticsScreen() {
                     date: w.fecha,
                     category: 'Entrenamiento',
                     title: `${w.tipo_entrenamiento || 'Fuerza'} · ${w.duracion_minutos || 0} min${w.tonelaje ? ` (${w.tonelaje} kg)` : ''}`,
-                    value: `${w.gasto_calorico || 0} kcal`,
+                    value: w.gasto_calorico == null ? 'Sin calorías medidas' : `${w.gasto_calorico} kcal`,
                     color: '#FB7185',
                 });
             });

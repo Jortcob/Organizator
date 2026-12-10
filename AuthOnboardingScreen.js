@@ -19,6 +19,8 @@ import {
     calculateNutritionTargets,
     getStoreState,
 } from './dataStore';
+import DateTimePickerField from './DateTimePickerField';
+import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
     UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -83,23 +85,20 @@ export default function AuthOnboardingScreen({
     const [apellidos, setApellidos] = useState('');
     const [fechaNacimiento, setFechaNacimiento] = useState('');
     const [ciudad, setCiudad] = useState('');
-    const [sexo, setSexo] = useState('hombre');
+    const [sexo, setSexo] = useState('');
     const [telefono, setTelefono] = useState('');
     const [provincia, setProvincia] = useState('');
     const [direccion, setDireccion] = useState('');
-    const [nivelActividad, setNivelActividad] = useState('moderado');
-    const [horasSueno, setHorasSueno] = useState('7.5');
-    const [horaDespertar, setHoraDespertar] = useState('07:30');
-    const [horaDormir, setHoraDormir] = useState('23:30');
-    const [prioridadPrincipal, setPrioridadPrincipal] = useState('equilibrio');
+    const [weeklySchedule, setWeeklySchedule] = useState({});
+    const [nivelActividad, setNivelActividad] = useState('');
+    const [horasSueno, setHorasSueno] = useState('');
+    const [horaDespertar, setHoraDespertar] = useState('');
+    const [horaDormir, setHoraDormir] = useState('');
+    const [prioridadPrincipal, setPrioridadPrincipal] = useState('');
 
     // Paso 2/4: Economía y Jornada (Opcionales)
     const [situacionLaboral, setSituacionLaboral] = useState('');
-    const [horarioInicio, setHorarioInicio] = useState('');
-    const [horarioFin, setHorarioFin] = useState('');
-    const [jornadaPartida, setJornadaPartida] = useState(false);
-    const [diasLaborables, setDiasLaborables] = useState('L-V');
-    const [horasSemanales, setHorasSemanales] = useState('40');
+    const [horasSemanales, setHorasSemanales] = useState('');
     const [precioHora, setPrecioHora] = useState('');
     const [precioHoraExtra, setPrecioHoraExtra] = useState('');
     const [ingresosFijos, setIngresosFijos] = useState('');
@@ -112,23 +111,23 @@ export default function AuthOnboardingScreen({
     const [pesoActual, setPesoActual] = useState('');
     const [alturaCm, setAlturaCm] = useState('');
     const [pesoObjetivo, setPesoObjetivo] = useState('');
-    const [comidasAlDia, setComidasAlDia] = useState('4');
-    const [objetivoNutricional, setObjetivoNutricional] = useState('mantenimiento');
-    const [tipoDieta, setTipoDieta] = useState('omnivora');
+    const [comidasAlDia, setComidasAlDia] = useState('');
+    const [objetivoNutricional, setObjetivoNutricional] = useState('');
+    const [tipoDieta, setTipoDieta] = useState('');
     const [alergias, setAlergias] = useState('');
-    const [aguaLitros, setAguaLitros] = useState('2.5');
+    const [aguaLitros, setAguaLitros] = useState('');
     const [kcalManual, setKcalManual] = useState('');
 
     // Paso 4/4: Entrenamiento
     const [deportes, setDeportes] = useState([]);
     const [otroDeporte, setOtroDeporte] = useState('');
-    const [frecuenciaSemanal, setFrecuenciaSemanal] = useState('4');
-    const [nivelExperiencia, setNivelExperiencia] = useState('intermedio');
-    const [duracionSesion, setDuracionSesion] = useState('60');
-    const [materialDisponible, setMaterialDisponible] = useState('gimnasio_comercial');
+    const [frecuenciaSemanal, setFrecuenciaSemanal] = useState('');
+    const [nivelExperiencia, setNivelExperiencia] = useState('');
+    const [duracionSesion, setDuracionSesion] = useState('');
+    const [materialDisponible, setMaterialDisponible] = useState('');
     const [gimnasioNombre, setGimnasioNombre] = useState('');
-    const [horarioPreferidoGym, setHorarioPreferidoGym] = useState('tarde');
-    const [rutinaTipo, setRutinaTipo] = useState('Torso / Pierna');
+    const [horarioPreferidoGym, setHorarioPreferidoGym] = useState('');
+    const [rutinaTipo, setRutinaTipo] = useState('');
     const [rutinaDetalle, setRutinaDetalle] = useState('');
     const [prBanca, setPrBanca] = useState('');
     const [prSentadilla, setPrSentadilla] = useState('');
@@ -147,10 +146,11 @@ export default function AuthOnboardingScreen({
                 if (p.nombre) setRegNombre(p.nombre);
                 if (p.apellidos) setApellidos(p.apellidos);
                 if (p.fecha_nacimiento) setFechaNacimiento(p.fecha_nacimiento);
-                if (p.ciudad && p.ciudad !== 'Madrid') setCiudad(p.ciudad);
+                if (p.ciudad) setCiudad(p.ciudad);
                 if (p.provincia) setProvincia(p.provincia);
                 if (p.telefono) setTelefono(p.telefono);
                 if (p.direccion) setDireccion(p.direccion);
+                setWeeklySchedule(getWeeklySchedule(p));
                 if (p.sexo) setSexo(p.sexo);
                 if (Number(p.peso_actual) > 0) setPesoActual(String(p.peso_actual));
                 if (Number(p.altura_cm) > 0) setAlturaCm(String(p.altura_cm));
@@ -169,7 +169,7 @@ export default function AuthOnboardingScreen({
 
     // Reglas dinámicas: al rellenar los campos clave de cada paso, aparecen los complementarios
     const showExtraStep1 = expandStep1 || (ciudad.trim().length >= 2 && (fechaNacimiento.trim().length >= 4 || apellidos.trim().length >= 2));
-    const showExtraStep2 = expandStep2 || !!situacionLaboral || horarioInicio.trim().length >= 4 || horarioFin.trim().length >= 4 || ingresosFijos.trim().length > 0;
+    const showExtraStep2 = expandStep2 || !!situacionLaboral || Object.values(weeklySchedule).some((ranges) => ranges?.length) || ingresosFijos.trim().length > 0;
     const showExtraStep3 = expandStep3 || (Number(pesoActual) > 25 && Number(alturaCm) > 100);
     const showExtraStep4 = expandStep4 || deportes.length > 0 || otroDeporte.trim().length >= 2;
 
@@ -185,9 +185,9 @@ export default function AuthOnboardingScreen({
 
     const nutritionPreview = useMemo(() => {
         return calculateNutritionTargets({
-            peso_actual: parseFloat(pesoActual) || 75,
-            altura_cm: parseFloat(alturaCm) || 175,
-            peso_objetivo: parseFloat(pesoObjetivo) || parseFloat(pesoActual) || 75,
+            peso_actual: parseFloat(pesoActual) || 0,
+            altura_cm: parseFloat(alturaCm) || 0,
+            peso_objetivo: parseFloat(pesoObjetivo) || 0,
             fecha_nacimiento: fechaNacimiento,
             sexo,
             nivel_actividad: nivelActividad,
@@ -238,6 +238,10 @@ export default function AuthOnboardingScreen({
             setErrorMsg('Introduce tu nombre para crear la cuenta.');
             return;
         }
+        if (!apellidos.trim()) {
+            setErrorMsg('Introduce tus apellidos para completar el registro.');
+            return;
+        }
         if (!email1 || !email1.includes('@')) {
             setErrorMsg('Introduce un correo electrónico válido.');
             return;
@@ -261,9 +265,16 @@ export default function AuthOnboardingScreen({
                 nombre: regNombre.trim(),
                 correo: email1,
                 password: regPassword,
+                perfil: {
+                    apellidos: apellidos.trim(),
+                    direccion: direccion.trim(),
+                    fecha_nacimiento: fechaNacimiento,
+                    ciudad: ciudad.trim(),
+                    provincia: provincia.trim(),
+                },
             });
             animateExpand();
-            setStep(1);
+            setStep(2);
             setView('onboarding');
         } catch (err) {
             setErrorMsg(err.message || 'No se pudo crear la cuenta.');
@@ -289,24 +300,28 @@ export default function AuthOnboardingScreen({
             // 1/4
             apellidos: apellidos.trim(),
             fecha_nacimiento: fechaNacimiento.trim(),
-            ciudad: ciudad.trim() || 'Madrid',
+            ciudad: ciudad.trim(),
             sexo,
             telefono: telefono.trim(),
             provincia: provincia.trim(),
             direccion: direccion.trim(),
             nivel_actividad: nivelActividad,
-            horas_sueno: parseFloat(horasSueno) || 7.5,
-            hora_despertar: horaDespertar.trim() || '07:30',
-            hora_dormir: horaDormir.trim() || '23:30',
+            horas_sueno: parseFloat(horasSueno) || 0,
+            hora_despertar: horaDespertar.trim(),
+            hora_dormir: horaDormir.trim(),
             prioridad_principal: prioridadPrincipal,
 
             // 2/4
-            situacion_laboral: situacionLaboral || 'asalariado',
-            horario_laboral_inicio: horarioInicio.trim() || '09:00',
-            horario_laboral_fin: horarioFin.trim() || '18:00',
-            jornada_partida: jornadaPartida,
-            dias_laborables: diasLaborables.trim() || 'L-V',
-            objetivo_horas_semanales: parseFloat(horasSemanales) || 40,
+            situacion_laboral: situacionLaboral,
+            horario_laboral_inicio: Object.values(weeklySchedule).flat()[0]?.inicio || '',
+            horario_laboral_fin: Object.values(weeklySchedule).flat()[0]?.fin || '',
+            horario_laboral_confirmado: isWeeklyScheduleValid(weeklySchedule),
+            horario_semanal: weeklySchedule,
+            jornada_partida: Object.values(weeklySchedule).some((ranges) => ranges.length > 1),
+            horario_turno2_inicio: Object.values(weeklySchedule).find((ranges) => ranges.length > 1)?.[1]?.inicio || '',
+            horario_turno2_fin: Object.values(weeklySchedule).find((ranges) => ranges.length > 1)?.[1]?.fin || '',
+            dias_laborables: WEEKDAYS.filter(([day]) => (weeklySchedule[day] || []).length).map(([, label]) => label).join(', '),
+            objetivo_horas_semanales: parseFloat(horasSemanales) || 0,
             precio_hora: parseFloat(precioHora) || 0,
             precio_hora_extra: parseFloat(precioHoraExtra) || 0,
             ingresos_fijos: parseFloat(ingresosFijos) || 0,
@@ -319,19 +334,19 @@ export default function AuthOnboardingScreen({
             peso_actual: parseFloat(pesoActual) || 0,
             altura_cm: parseFloat(alturaCm) || 0,
             peso_objetivo: parseFloat(pesoObjetivo) || 0,
-            comidas_al_dia: parseInt(comidasAlDia, 10) || 4,
+            comidas_al_dia: parseInt(comidasAlDia, 10) || 0,
             objetivo_nutricional: objetivoNutricional,
             tipo_dieta: tipoDieta,
             alergias_intolerancias: alergias.trim(),
-            objetivo_agua_litros: parseFloat(aguaLitros) || 2.5,
+            objetivo_agua_litros: parseFloat(aguaLitros) || 0,
 
             // 4/4
-            deportes_practicados: finalSports.length > 0 ? finalSports : ['Gimnasio / Fuerza'],
+            deportes_practicados: finalSports,
             nivel_experiencia: nivelExperiencia,
-            objetivo_entrenos_semanales: parseInt(frecuenciaSemanal, 10) || 4,
-            duracion_sesion_minutos: parseInt(duracionSesion, 10) || 60,
+            objetivo_entrenos_semanales: parseInt(frecuenciaSemanal, 10) || 0,
+            duracion_sesion_minutos: parseInt(duracionSesion, 10) || 0,
             material_disponible: materialDisponible,
-            gimnasio_nombre: gimnasioNombre.trim() || 'Basic-Fit Centro',
+            gimnasio_nombre: gimnasioNombre.trim(),
             horario_preferido_gym: horarioPreferidoGym,
             rutina_tipo: rutinaTipo,
             rutina_detalle: rutinaDetalle.trim(),
@@ -431,7 +446,7 @@ export default function AuthOnboardingScreen({
     const STEP_TITLES = [
         { num: 1, short: 'General', title: 'Tu perfil básico', sub: 'Empieza con los datos clave; al completarlos podrás añadir detalles extra si quieres.' },
         { num: 2, short: 'Economía', title: 'Economía y jornada', sub: 'Paso opcional. Indica tu situación o horario laboral y se desplegarán los ajustes económicos.' },
-        { num: 3, short: 'Dieta', title: 'Dieta y biometría', sub: 'Con tu peso y altura calculamos al instante tus calorías y macros recomendados.' },
+        { num: 3, short: 'Dieta', title: 'Dieta y biometría', sub: 'Con tus datos podemos estimar calorías y macros. La estimación depende de la información que introduzcas.' },
         { num: 4, short: 'Entreno', title: 'Entrenamiento y récords', sub: 'Elige qué practicas y las preguntas se adaptarán automáticamente a tu deporte.' },
     ];
 
@@ -556,31 +571,45 @@ export default function AuthOnboardingScreen({
                                 <View style={styles.card}>
                                     <Text style={styles.cardTitle}>Crear cuenta</Text>
                                     <Text style={styles.cardSub}>
-                                        Registro rápido. Luego podrás personalizar tu perfil y tu IA poco a poco.
+                                        Introduce tus datos personales y de acceso. Los guardaremos en tu perfil.
                                     </Text>
 
-                                    <View style={styles.inputGroup}>
-                                        <Text style={styles.label}>Nombre *</Text>
-                                        <TextInput
-                                            style={styles.input}
-                                            value={regNombre}
-                                            onChangeText={setRegNombre}
-                                            placeholder="Ej. Javier"
-                                            placeholderTextColor="#52525B"
-                                        />
+                                    <View style={styles.row2}>
+                                        <View style={[styles.inputGroup, styles.colHalf]}>
+                                            <Text style={styles.label}>Nombre *</Text>
+                                            <TextInput style={styles.input} value={regNombre} onChangeText={setRegNombre} placeholder="Ej. Javier" placeholderTextColor="#52525B" />
+                                        </View>
+                                        <View style={[styles.inputGroup, styles.colHalf]}>
+                                            <Text style={styles.label}>Apellidos *</Text>
+                                            <TextInput style={styles.input} value={apellidos} onChangeText={setApellidos} placeholder="Tus apellidos" placeholderTextColor="#52525B" />
+                                        </View>
+                                    </View>
+
+                                    <View style={styles.row2}>
+                                        <View style={[styles.inputGroup, styles.colHalf]}>
+                                            <Text style={styles.label}>Dirección</Text>
+                                            <TextInput style={styles.input} value={direccion} onChangeText={setDireccion} placeholder="Calle y número" placeholderTextColor="#52525B" />
+                                        </View>
+                                        <View style={[styles.inputGroup, styles.colHalf]}>
+                                            <Text style={styles.label}>Fecha de nacimiento</Text>
+                                            <DateTimePickerField style={styles.input} mode="date" value={fechaNacimiento} onChange={setFechaNacimiento} accessibilityLabel="Fecha de nacimiento" />
+                                        </View>
+                                    </View>
+
+                                    <View style={styles.row2}>
+                                        <View style={[styles.inputGroup, styles.colHalf]}>
+                                            <Text style={styles.label}>Ciudad</Text>
+                                            <TextInput style={styles.input} value={ciudad} onChangeText={setCiudad} placeholder="Ciudad" placeholderTextColor="#52525B" />
+                                        </View>
+                                        <View style={[styles.inputGroup, styles.colHalf]}>
+                                            <Text style={styles.label}>Provincia</Text>
+                                            <TextInput style={styles.input} value={provincia} onChangeText={setProvincia} placeholder="Provincia" placeholderTextColor="#52525B" />
+                                        </View>
                                     </View>
 
                                     <View style={styles.inputGroup}>
                                         <Text style={styles.label}>Correo electrónico *</Text>
-                                        <TextInput
-                                            style={styles.input}
-                                            value={regCorreo}
-                                            onChangeText={setRegCorreo}
-                                            placeholder="tu@correo.com"
-                                            placeholderTextColor="#52525B"
-                                            keyboardType="email-address"
-                                            autoCapitalize="none"
-                                        />
+                                        <TextInput style={styles.input} value={regCorreo} onChangeText={setRegCorreo} placeholder="tu@correo.com" placeholderTextColor="#52525B" keyboardType="email-address" autoCapitalize="none" />
                                     </View>
 
                                     <View style={styles.inputGroup}>
@@ -606,38 +635,18 @@ export default function AuthOnboardingScreen({
                                         />
                                     </View>
 
-                                    <View style={styles.inputGroup}>
-                                        <Text style={styles.label}>Contraseña * (mín. 6 caracteres)</Text>
-                                        <TextInput
-                                            style={styles.input}
-                                            value={regPassword}
-                                            onChangeText={setRegPassword}
-                                            placeholder="••••••••"
-                                            placeholderTextColor="#52525B"
-                                            secureTextEntry
-                                        />
-                                    </View>
-
-                                    <View style={styles.inputGroup}>
-                                        <View style={styles.labelRow}>
-                                            <Text style={styles.label}>Repetir contraseña *</Text>
-                                            {regPasswordRepeat.length > 0 && (
-                                                <Text style={[styles.matchHint, { color: passwordsMatch ? '#34D399' : '#FB7185' }]}>
-                                                    {passwordsMatch ? '✓ Coincide' : 'No coincide'}
-                                                </Text>
-                                            )}
+                                    <View style={styles.row2}>
+                                        <View style={[styles.inputGroup, styles.colHalf]}>
+                                            <Text style={styles.label}>Contraseña * (mín. 6)</Text>
+                                            <TextInput style={styles.input} value={regPassword} onChangeText={setRegPassword} placeholder="••••••••" placeholderTextColor="#52525B" secureTextEntry />
                                         </View>
-                                        <TextInput
-                                            style={[
-                                                styles.input,
-                                                regPasswordRepeat.length > 0 && !passwordsMatch && styles.inputError,
-                                            ]}
-                                            value={regPasswordRepeat}
-                                            onChangeText={setRegPasswordRepeat}
-                                            placeholder="Vuelve a escribir tu contraseña"
-                                            placeholderTextColor="#52525B"
-                                            secureTextEntry
-                                        />
+                                        <View style={[styles.inputGroup, styles.colHalf]}>
+                                            <View style={styles.labelRow}>
+                                                <Text style={styles.label}>Confirmar contraseña *</Text>
+                                                {regPasswordRepeat.length > 0 && <Text style={[styles.matchHint, { color: passwordsMatch ? '#34D399' : '#FB7185' }]}>{passwordsMatch ? '✓' : 'No coincide'}</Text>}
+                                            </View>
+                                            <TextInput style={[styles.input, regPasswordRepeat.length > 0 && !passwordsMatch && styles.inputError]} value={regPasswordRepeat} onChangeText={setRegPasswordRepeat} placeholder="Repite la contraseña" placeholderTextColor="#52525B" secureTextEntry />
+                                        </View>
                                     </View>
 
                                     <TouchableOpacity
@@ -723,25 +732,19 @@ export default function AuthOnboardingScreen({
                                             </View>
                                             <View style={[styles.inputGroup, styles.colHalf]}>
                                                 <Text style={styles.label}>Fecha nacimiento</Text>
-                                                <TextInput
-                                                    style={styles.input}
-                                                    value={fechaNacimiento}
-                                                    onChangeText={setFechaNacimiento}
-                                                    placeholder="DD/MM/AAAA"
-                                                    placeholderTextColor="#52525B"
-                                                />
+                                                <DateTimePickerField style={styles.input} mode="date" value={fechaNacimiento} onChange={setFechaNacimiento} />
                                             </View>
                                         </View>
 
-                                        <View style={styles.inputGroup}>
-                                            <Text style={styles.label}>Ciudad * (para clima real y tu entorno)</Text>
-                                            <TextInput
-                                                style={styles.input}
-                                                value={ciudad}
-                                                onChangeText={setCiudad}
-                                                placeholder="Ej. Dos Hermanas, Sevilla..."
-                                                placeholderTextColor="#52525B"
-                                            />
+                                        <View style={styles.row2}>
+                                            <View style={[styles.inputGroup, styles.colHalf]}>
+                                                <Text style={styles.label}>Ciudad * (para clima y entorno)</Text>
+                                                <TextInput style={styles.input} value={ciudad} onChangeText={setCiudad} placeholder="Ciudad" placeholderTextColor="#52525B" />
+                                            </View>
+                                            <View style={[styles.inputGroup, styles.colHalf]}>
+                                                <Text style={styles.label}>Provincia</Text>
+                                                <TextInput style={styles.input} value={provincia} onChangeText={setProvincia} placeholder="Provincia" placeholderTextColor="#52525B" />
+                                            </View>
                                         </View>
 
                                         <View style={styles.inputGroup}>
@@ -775,16 +778,6 @@ export default function AuthOnboardingScreen({
 
                                                 <View style={styles.row2}>
                                                     <View style={[styles.inputGroup, styles.colHalf]}>
-                                                        <Text style={styles.label}>Provincia</Text>
-                                                        <TextInput
-                                                            style={styles.input}
-                                                            value={provincia}
-                                                            onChangeText={setProvincia}
-                                                            placeholder="Sevilla"
-                                                            placeholderTextColor="#52525B"
-                                                        />
-                                                    </View>
-                                                    <View style={[styles.inputGroup, styles.colHalf]}>
                                                         <Text style={styles.label}>Teléfono</Text>
                                                         <TextInput
                                                             style={styles.input}
@@ -795,17 +788,10 @@ export default function AuthOnboardingScreen({
                                                             keyboardType="phone-pad"
                                                         />
                                                     </View>
-                                                </View>
-
-                                                <View style={styles.inputGroup}>
-                                                    <Text style={styles.label}>Dirección (opcional)</Text>
-                                                    <TextInput
-                                                        style={styles.input}
-                                                        value={direccion}
-                                                        onChangeText={setDireccion}
-                                                        placeholder="Calle, número..."
-                                                        placeholderTextColor="#52525B"
-                                                    />
+                                                    <View style={[styles.inputGroup, styles.colHalf]}>
+                                                        <Text style={styles.label}>Dirección (opcional)</Text>
+                                                        <TextInput style={styles.input} value={direccion} onChangeText={setDireccion} placeholder="Calle y número" placeholderTextColor="#52525B" />
+                                                    </View>
                                                 </View>
 
                                                 <View style={styles.inputGroup}>
@@ -837,23 +823,11 @@ export default function AuthOnboardingScreen({
                                                     </View>
                                                     <View style={[styles.inputGroup, styles.colThird]}>
                                                         <Text style={styles.label}>Despertar</Text>
-                                                        <TextInput
-                                                            style={styles.input}
-                                                            value={horaDespertar}
-                                                            onChangeText={setHoraDespertar}
-                                                            placeholder="07:30"
-                                                            placeholderTextColor="#52525B"
-                                                        />
+                                                        <DateTimePickerField style={styles.input} mode="time" value={horaDespertar} onChange={setHoraDespertar} />
                                                     </View>
                                                     <View style={[styles.inputGroup, styles.colThird]}>
                                                         <Text style={styles.label}>Dormir</Text>
-                                                        <TextInput
-                                                            style={styles.input}
-                                                            value={horaDormir}
-                                                            onChangeText={setHoraDormir}
-                                                            placeholder="23:30"
-                                                            placeholderTextColor="#52525B"
-                                                        />
+                                                        <DateTimePickerField style={styles.input} mode="time" value={horaDormir} onChange={setHoraDormir} />
                                                     </View>
                                                 </View>
 
@@ -892,27 +866,9 @@ export default function AuthOnboardingScreen({
                                             )}
                                         </View>
 
-                                        <View style={styles.row2}>
-                                            <View style={[styles.inputGroup, styles.colHalf]}>
-                                                <Text style={styles.label}>Horario inicio</Text>
-                                                <TextInput
-                                                    style={styles.input}
-                                                    value={horarioInicio}
-                                                    onChangeText={setHorarioInicio}
-                                                    placeholder="09:00"
-                                                    placeholderTextColor="#52525B"
-                                                />
-                                            </View>
-                                            <View style={[styles.inputGroup, styles.colHalf]}>
-                                                <Text style={styles.label}>Horario salida</Text>
-                                                <TextInput
-                                                    style={styles.input}
-                                                    value={horarioFin}
-                                                    onChangeText={setHorarioFin}
-                                                    placeholder="18:00"
-                                                    placeholderTextColor="#52525B"
-                                                />
-                                            </View>
+                                        <View style={styles.inputGroup}>
+                                            <Text style={styles.label}>Horario laboral semanal</Text>
+                                            <WeeklyScheduleEditor value={weeklySchedule} onChange={setWeeklySchedule} inputStyle={styles.input} />
                                         </View>
 
                                         {!showExtraStep2 ? (
@@ -933,16 +889,6 @@ export default function AuthOnboardingScreen({
 
                                                 <View style={styles.row2}>
                                                     <View style={[styles.inputGroup, styles.colHalf]}>
-                                                        <Text style={styles.label}>Días laborables</Text>
-                                                        <TextInput
-                                                            style={styles.input}
-                                                            value={diasLaborables}
-                                                            onChangeText={setDiasLaborables}
-                                                            placeholder="L-V"
-                                                            placeholderTextColor="#52525B"
-                                                        />
-                                                    </View>
-                                                    <View style={[styles.inputGroup, styles.colHalf]}>
                                                         <Text style={styles.label}>Horas semanales</Text>
                                                         <TextInput
                                                             style={styles.input}
@@ -954,16 +900,6 @@ export default function AuthOnboardingScreen({
                                                         />
                                                     </View>
                                                 </View>
-
-                                                <TouchableOpacity
-                                                    style={[styles.toggleRow, jornadaPartida && styles.toggleRowActive]}
-                                                    onPress={() => setJornadaPartida(!jornadaPartida)}
-                                                >
-                                                    <Text style={styles.toggleText}>Trabajo en jornada partida</Text>
-                                                    <Text style={[styles.toggleState, jornadaPartida && { color: '#38BDF8' }]}>
-                                                        {jornadaPartida ? 'Sí' : 'No'}
-                                                    </Text>
-                                                </TouchableOpacity>
 
                                                 <View style={styles.row2}>
                                                     <View style={[styles.inputGroup, styles.colHalf]}>
@@ -1173,9 +1109,9 @@ export default function AuthOnboardingScreen({
                                                 </View>
 
                                                 <View style={styles.aiPreviewCard}>
-                                                    <Text style={styles.aiPreviewTitle}>Tu objetivo diario sugerido</Text>
+                                                    <Text style={styles.aiPreviewTitle}>Estimación diaria de referencia</Text>
                                                     <Text style={styles.aiPreviewSub}>
-                                                        TMB: {nutritionPreview.tmb} kcal · Mantenimiento: {nutritionPreview.maintenance} kcal
+                                                        {nutritionPreview.tmb != null ? `TMB estimada: ${nutritionPreview.tmb} kcal · Mantenimiento estimado: ${nutritionPreview.maintenance ?? '—'} kcal` : 'Completa peso, altura, fecha de nacimiento, sexo, actividad y objetivo para ver la estimación.'}
                                                     </Text>
                                                     <View style={styles.macroGrid}>
                                                         <View style={styles.macroCell}>
@@ -1186,19 +1122,19 @@ export default function AuthOnboardingScreen({
                                                         </View>
                                                         <View style={styles.macroCell}>
                                                             <Text style={[styles.macroVal, { color: '#38BDF8' }]}>
-                                                                {nutritionPreview.proteinG}g
+                                                                {nutritionPreview.proteinG ?? '—'}{nutritionPreview.proteinG != null ? 'g' : ''}
                                                             </Text>
                                                             <Text style={styles.macroLbl}>Proteína</Text>
                                                         </View>
                                                         <View style={styles.macroCell}>
                                                             <Text style={[styles.macroVal, { color: '#34D399' }]}>
-                                                                {nutritionPreview.carbsG}g
+                                                                {nutritionPreview.carbsG ?? '—'}{nutritionPreview.carbsG != null ? 'g' : ''}
                                                             </Text>
                                                             <Text style={styles.macroLbl}>Carbos</Text>
                                                         </View>
                                                         <View style={styles.macroCell}>
                                                             <Text style={[styles.macroVal, { color: '#FB7185' }]}>
-                                                                {nutritionPreview.fatsG}g
+                                                                {nutritionPreview.fatsG ?? '—'}{nutritionPreview.fatsG != null ? 'g' : ''}
                                                             </Text>
                                                             <Text style={styles.macroLbl}>Grasas</Text>
                                                         </View>
@@ -1296,7 +1232,7 @@ export default function AuthOnboardingScreen({
                                                         </View>
 
                                                         <View style={styles.inputGroup}>
-                                                            <Text style={styles.label}>Nombre de tu gimnasio (para afluencia IA)</Text>
+                                                            <Text style={styles.label}>Nombre de tu gimnasio</Text>
                                                             <TextInput
                                                                 style={styles.input}
                                                                 value={gimnasioNombre}

@@ -10,6 +10,8 @@ import {
     ActivityIndicator,
 } from 'react-native';
 import { getStoreState, updateProfileAndGoals, logoutUser, getAuthSession } from './dataStore';
+import DateTimePickerField from './DateTimePickerField';
+import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
 
 export default function ProfileScreen({ onNavigate }) {
     const [loading, setLoading] = useState(true);
@@ -22,7 +24,7 @@ export default function ProfileScreen({ onNavigate }) {
     const [fechaNacimiento, setFechaNacimiento] = useState('');
     const [telefono, setTelefono] = useState('');
     const [provincia, setProvincia] = useState('');
-    const [ciudad, setCiudad] = useState('Madrid');
+    const [ciudad, setCiudad] = useState('');
     const [direccion, setDireccion] = useState('');
 
     // Objetivos anillos
@@ -37,8 +39,11 @@ export default function ProfileScreen({ onNavigate }) {
     const [gastosFijos, setGastosFijos] = useState('0');
     const [saldoDisponible, setSaldoDisponible] = useState('0');
     const [precioHora, setPrecioHora] = useState('0');
-    const [horarioInicio, setHorarioInicio] = useState('09:00');
-    const [horarioFin, setHorarioFin] = useState('18:00');
+    const [horarioInicio, setHorarioInicio] = useState('');
+    const [horarioFin, setHorarioFin] = useState('');
+    const [diasLaborables, setDiasLaborables] = useState('');
+    const [horarioConfirmado, setHorarioConfirmado] = useState(false);
+    const [weeklySchedule, setWeeklySchedule] = useState({});
 
     // 3/4 Dieta y biometría
     const [pesoActual, setPesoActual] = useState('0');
@@ -48,15 +53,16 @@ export default function ProfileScreen({ onNavigate }) {
     const [alergias, setAlergias] = useState('');
 
     // 4/4 Entrenamiento
-    const [rutinaTipo, setRutinaTipo] = useState('Torso / Pierna');
+    const [rutinaTipo, setRutinaTipo] = useState('');
     const [rutinaDetalle, setRutinaDetalle] = useState('');
     const [recordsPersonales, setRecordsPersonales] = useState('');
     const [lesiones, setLesiones] = useState('');
 
     // Configuración Asistente e IA
-    const [gimnasioNombre, setGimnasioNombre] = useState('Basic-Fit Centro');
+    const [gimnasioNombre, setGimnasioNombre] = useState('');
     const [horarioPreferido, setHorarioPreferido] = useState('tarde');
-    const [geminiApiKey, setGeminiApiKey] = useState('');
+    const [aiProvider, setAiProvider] = useState('gemini');
+    const [aiApiKey, setAiApiKey] = useState('');
 
     // Estado de sesión
     const [userEmail, setUserEmail] = useState(null);
@@ -70,7 +76,7 @@ export default function ProfileScreen({ onNavigate }) {
             setFechaNacimiento(p.fecha_nacimiento || '');
             setTelefono(p.telefono || '');
             setProvincia(p.provincia || '');
-            setCiudad(p.ciudad || 'Madrid');
+            setCiudad(p.ciudad || '');
             setDireccion(p.direccion || '');
 
             setObjetivoCalorico(String(p.objetivo_calorico_diario ?? '2400'));
@@ -83,8 +89,12 @@ export default function ProfileScreen({ onNavigate }) {
             setGastosFijos(String(p.gastos_fijos ?? '0'));
             setSaldoDisponible(String(p.saldo_disponible ?? '0'));
             setPrecioHora(String(p.precio_hora ?? '0'));
-            setHorarioInicio(p.horario_laboral_inicio || '09:00');
-            setHorarioFin(p.horario_laboral_fin || '18:00');
+            setHorarioInicio(p.horario_laboral_inicio || '');
+            setHorarioFin(p.horario_laboral_fin || '');
+            setDiasLaborables(p.dias_laborables || '');
+            const loadedSchedule = getWeeklySchedule(p);
+            setWeeklySchedule(loadedSchedule);
+            setHorarioConfirmado(!!p.horario_laboral_confirmado && isWeeklyScheduleValid(loadedSchedule));
 
             setPesoActual(String(p.peso_actual ?? '0'));
             setAlturaCm(String(p.altura_cm ?? '0'));
@@ -92,14 +102,15 @@ export default function ProfileScreen({ onNavigate }) {
             setComidasAlDia(String(p.comidas_al_dia ?? '4'));
             setAlergias(p.alergias_intolerancias || '');
 
-            setRutinaTipo(p.rutina_tipo || 'Torso / Pierna');
+            setRutinaTipo(p.rutina_tipo || '');
             setRutinaDetalle(p.rutina_detalle || '');
             setRecordsPersonales(p.records_personales || '');
             setLesiones(p.lesiones_limitaciones || '');
 
-            setGimnasioNombre(p.gimnasio_nombre || 'Basic-Fit Centro');
+            setGimnasioNombre(p.gimnasio_nombre || '');
             setHorarioPreferido(p.horario_preferido_gym || 'tarde');
-            setGeminiApiKey(p.gemini_api_key || '');
+            setAiProvider(p.ai_provider || 'gemini');
+            setAiApiKey(p.ai_api_key || p.gemini_api_key || '');
 
             const session = await getAuthSession();
             if (session?.email || p.correo) {
@@ -119,7 +130,7 @@ export default function ProfileScreen({ onNavigate }) {
                 fecha_nacimiento: fechaNacimiento.trim(),
                 telefono: telefono.trim(),
                 provincia: provincia.trim(),
-                ciudad: ciudad.trim() || 'Madrid',
+                ciudad: ciudad.trim(),
                 direccion: direccion.trim(),
 
                 objetivo_calorico_diario: parseFloat(objetivoCalorico) || 0,
@@ -132,8 +143,14 @@ export default function ProfileScreen({ onNavigate }) {
                 gastos_fijos: parseFloat(gastosFijos) || 0,
                 saldo_disponible: parseFloat(saldoDisponible) || 0,
                 precio_hora: parseFloat(precioHora) || 0,
-                horario_laboral_inicio: horarioInicio.trim() || '09:00',
-                horario_laboral_fin: horarioFin.trim() || '18:00',
+                horario_laboral_inicio: Object.values(weeklySchedule).flat()[0]?.inicio || horarioInicio.trim(),
+                horario_laboral_fin: Object.values(weeklySchedule).flat()[0]?.fin || horarioFin.trim(),
+                dias_laborables: WEEKDAYS.filter(([day]) => (weeklySchedule[day] || []).length).map(([, label]) => label).join(', ') || diasLaborables.trim(),
+                horario_semanal: weeklySchedule,
+                horario_laboral_confirmado: horarioConfirmado && isWeeklyScheduleValid(weeklySchedule),
+                jornada_partida: Object.values(weeklySchedule).some((ranges) => ranges.length > 1),
+                horario_turno2_inicio: Object.values(weeklySchedule).find((ranges) => ranges.length > 1)?.[1]?.inicio || '',
+                horario_turno2_fin: Object.values(weeklySchedule).find((ranges) => ranges.length > 1)?.[1]?.fin || '',
 
                 peso_actual: parseFloat(pesoActual) || 0,
                 altura_cm: parseFloat(alturaCm) || 0,
@@ -146,9 +163,11 @@ export default function ProfileScreen({ onNavigate }) {
                 records_personales: recordsPersonales.trim(),
                 lesiones_limitaciones: lesiones.trim(),
 
-                gimnasio_nombre: gimnasioNombre.trim() || 'Basic-Fit Centro',
+                gimnasio_nombre: gimnasioNombre.trim(),
                 horario_preferido_gym: horarioPreferido,
-                gemini_api_key: geminiApiKey.trim(),
+                ai_provider: aiProvider,
+                ai_api_key: aiApiKey.trim(),
+                gemini_api_key: aiProvider === 'gemini' ? aiApiKey.trim() : '',
             });
             setSavedBanner(true);
             setTimeout(() => setSavedBanner(false), 3000);
@@ -223,13 +242,7 @@ export default function ProfileScreen({ onNavigate }) {
                         <View style={styles.row2}>
                             <View style={[styles.inputGroup, { flex: 1 }]}>
                                 <Text style={styles.label}>Fecha de nacimiento</Text>
-                                <TextInput
-                                    style={styles.input}
-                                    value={fechaNacimiento}
-                                    onChangeText={setFechaNacimiento}
-                                    placeholder="DD/MM/AAAA"
-                                    placeholderTextColor="#52525B"
-                                />
+                                <DateTimePickerField style={styles.input} mode="date" value={fechaNacimiento} onChange={setFechaNacimiento} />
                             </View>
                             <View style={[styles.inputGroup, { flex: 1 }]}>
                                 <Text style={styles.label}>Teléfono</Text>
@@ -328,28 +341,11 @@ export default function ProfileScreen({ onNavigate }) {
                                 />
                             </View>
                         </View>
-                        <View style={styles.row2}>
-                            <View style={[styles.inputGroupLast, { flex: 1 }]}>
-                                <Text style={styles.label}>Horario inicio</Text>
-                                <TextInput
-                                    style={styles.input}
-                                    value={horarioInicio}
-                                    onChangeText={setHorarioInicio}
-                                    placeholder="09:00"
-                                    placeholderTextColor="#52525B"
-                                />
-                            </View>
-                            <View style={[styles.inputGroupLast, { flex: 1 }]}>
-                                <Text style={styles.label}>Horario fin</Text>
-                                <TextInput
-                                    style={styles.input}
-                                    value={horarioFin}
-                                    onChangeText={setHorarioFin}
-                                    placeholder="18:00"
-                                    placeholderTextColor="#52525B"
-                                />
-                            </View>
-                        </View>
+                        <Text style={styles.label}>Horario laboral semanal</Text>
+                        <WeeklyScheduleEditor value={weeklySchedule} onChange={(value) => { setWeeklySchedule(value); setHorarioConfirmado(false); }} inputStyle={styles.input} />
+                        <TouchableOpacity style={styles.confirmScheduleBtn} disabled={!isWeeklyScheduleValid(weeklySchedule)} onPress={() => setHorarioConfirmado((value) => !value)}>
+                            <Text style={styles.confirmScheduleText}>{horarioConfirmado ? '✓ Horario confirmado como real' : isWeeklyScheduleValid(weeklySchedule) ? 'Confirmar que este horario es real' : 'Completa los tramos para confirmar'}</Text>
+                        </TouchableOpacity>
                     </View>
 
                     {/* Tarjeta Biometría, Dieta y Entreno */}
@@ -524,7 +520,7 @@ export default function ProfileScreen({ onNavigate }) {
                     <View style={styles.card}>
                         <Text style={styles.cardTitle}>Asistente Personal e IA</Text>
                         <Text style={styles.cardSub}>
-                            Datos para calcular afluencia del gimnasio, clima y tiempos óptimos.
+                            La app puede consultar el clima y mostrar huecos según tu horario confirmado y tus citas. No dispone de datos verificados de afluencia del gimnasio.
                         </Text>
 
                         <View style={styles.inputGroup}>
@@ -561,17 +557,30 @@ export default function ProfileScreen({ onNavigate }) {
                         </View>
 
                         <View style={styles.inputGroupLast}>
-                            <Text style={styles.label}>Clave API de Gemini (Opcional)</Text>
+                            <Text style={styles.label}>Proveedor de IA</Text>
+                            <View style={styles.prefRow}>
+                                {[
+                                    { id: 'gemini', label: 'Gemini' },
+                                    { id: 'openai', label: 'ChatGPT' },
+                                    { id: 'claude', label: 'Claude' },
+                                    { id: 'deepseek', label: 'DeepSeek' },
+                                ].map((provider) => (
+                                    <TouchableOpacity key={provider.id} style={[styles.prefPill, aiProvider === provider.id && styles.prefPillActive]} onPress={() => setAiProvider(provider.id)}>
+                                        <Text style={[styles.prefPillText, aiProvider === provider.id && styles.prefPillTextActive]}>{provider.label}</Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                            <Text style={styles.label}>Tu clave API de {aiProvider === 'openai' ? 'OpenAI' : aiProvider === 'claude' ? 'Anthropic' : aiProvider === 'deepseek' ? 'DeepSeek' : 'Google Gemini'}</Text>
                             <TextInput
                                 style={styles.input}
-                                value={geminiApiKey}
-                                onChangeText={setGeminiApiKey}
-                                placeholder="AIzaSy... (Usa el motor integrado si está vacío)"
+                                value={aiApiKey}
+                                onChangeText={setAiApiKey}
+                                placeholder="Pega aquí tu clave API"
                                 placeholderTextColor="#52525B"
                                 secureTextEntry
                             />
                             <Text style={styles.helpText}>
-                                Organizator usa esta clave o la de tu archivo .env para conectar con Google Gemini AI.
+                                Cada usuario conecta su propia cuenta y paga el uso directamente al proveedor. La clave se guarda en tu perfil.
                             </Text>
                         </View>
                     </View>
@@ -688,6 +697,7 @@ const styles = StyleSheet.create({
     },
     prefRow: {
         flexDirection: 'row',
+        flexWrap: 'wrap',
         gap: 8,
     },
     prefPill: {
@@ -730,6 +740,8 @@ const styles = StyleSheet.create({
         marginBottom: 6,
         fontWeight: '500',
     },
+    confirmScheduleBtn: { paddingVertical: 10, alignItems: 'flex-start' },
+    confirmScheduleText: { color: '#34D399', fontSize: 12, fontWeight: '700' },
     input: {
         backgroundColor: '#18181C',
         color: '#FAFAFA',

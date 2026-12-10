@@ -20,17 +20,9 @@ import {
     deleteMealRecord,
     addCustomFood,
 } from './dataStore';
-
-const TRADITIONAL_FOOD_PRESETS = [
-    { id: 'p-1', nombre: 'Carne picada de ternera (15%)', kcal_100g: 215, proteina_100g: 19.5, carbohidratos_100g: 0, grasas_100g: 15 },
-    { id: 'p-2', nombre: 'Huevos camperos enteros', kcal_100g: 143, proteina_100g: 13, carbohidratos_100g: 1.1, grasas_100g: 9.5 },
-    { id: 'p-3', nombre: 'Arroz blanco cocido', kcal_100g: 130, proteina_100g: 2.7, carbohidratos_100g: 28, grasas_100g: 0.3 },
-    { id: 'p-4', nombre: 'Pechuga de pollo', kcal_100g: 120, proteina_100g: 22.5, carbohidratos_100g: 0, grasas_100g: 2.6 },
-    { id: 'p-5', nombre: 'Patata cocida o asada', kcal_100g: 87, proteina_100g: 1.9, carbohidratos_100g: 20.1, grasas_100g: 0.1 },
-    { id: 'p-6', nombre: 'Salmón fresco', kcal_100g: 208, proteina_100g: 20, carbohidratos_100g: 0, grasas_100g: 13 },
-    { id: 'p-7', nombre: 'Aceite de oliva virgen extra', kcal_100g: 884, proteina_100g: 0, carbohidratos_100g: 0, grasas_100g: 100 },
-    { id: 'p-8', nombre: 'Queso curado', kcal_100g: 380, proteina_100g: 25, carbohidratos_100g: 1.5, grasas_100g: 31 },
-];
+import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
+import { readNutritionLabelImage } from './aiAssistant';
 
 const FOOD_CATEGORIES = ['Proteína', 'Carbohidrato', 'Grasa', 'Lácteo', 'Fruta', 'Otro'];
 
@@ -39,7 +31,7 @@ export default function AddMealScreen({ onNavigate }) {
     const [searchQuery, setSearchQuery] = useState('');
     const [alimentos, setAlimentos] = useState([]);
     const [alimentoSeleccionado, setAlimentoSeleccionado] = useState(null);
-    const [gramos, setGramos] = useState('200');
+    const [gramos, setGramos] = useState('');
     const [todayIngestas, setTodayIngestas] = useState([]);
     const [customFoods, setCustomFoods] = useState([]);
 
@@ -50,6 +42,8 @@ export default function AddMealScreen({ onNavigate }) {
     const [newProt, setNewProt] = useState('');
     const [newCarbs, setNewCarbs] = useState('');
     const [newGrasas, setNewGrasas] = useState('');
+    const [labelVerified, setLabelVerified] = useState(false);
+    const [readingLabel, setReadingLabel] = useState(false);
 
     const todayStr = new Date().toISOString().split('T')[0];
 
@@ -82,7 +76,7 @@ export default function AddMealScreen({ onNavigate }) {
     }, [searchQuery, customFoods]);
 
     async function buscarAlimentos() {
-        const localAll = [...customFoods, ...TRADITIONAL_FOOD_PRESETS];
+        const localAll = [...customFoods];
         const localMatches = localAll.filter((f) =>
             f.nombre.toLowerCase().includes(searchQuery.trim().toLowerCase())
         );
@@ -118,12 +112,62 @@ export default function AddMealScreen({ onNavigate }) {
         setNewProt('');
         setNewCarbs('');
         setNewGrasas('');
+        setLabelVerified(false);
         setCreateModalVisible(true);
     };
 
+    const handleReadLabelPhoto = async () => {
+        try {
+            const permission = await ImagePicker.requestCameraPermissionsAsync();
+            if (!permission.granted) {
+                Alert.alert('Permiso necesario', 'Permite el acceso a la cámara para fotografiar la etiqueta.');
+                return;
+            }
+            const photo = await ImagePicker.launchCameraAsync({
+                mediaTypes: ImagePicker.MediaTypeOptions.Images,
+                base64: true,
+                quality: 0.65,
+            });
+            if (photo.canceled) return;
+            const asset = photo.assets?.[0];
+            if (!asset?.uri && !asset?.base64) throw new Error('La cámara no devolvió la imagen en un formato que se pueda leer.');
+            setReadingLabel(true);
+            let imageBase64 = asset.base64;
+            let imageMimeType = asset.mimeType || 'image/jpeg';
+            const longestEdge = Math.max(Number(asset.width) || 0, Number(asset.height) || 0);
+            if (asset.uri && longestEdge > 1280) {
+                const resize = Number(asset.width) >= Number(asset.height) ? { width: 1280 } : { height: 1280 };
+                const optimized = await ImageManipulator.manipulateAsync(
+                    asset.uri,
+                    [{ resize }],
+                    { compress: 0.65, format: ImageManipulator.SaveFormat.JPEG, base64: true },
+                );
+                imageBase64 = optimized.base64 || imageBase64;
+                imageMimeType = 'image/jpeg';
+            }
+            if (!imageBase64) throw new Error('No se pudo preparar la foto. Introdúcela manualmente o vuelve a fotografiar la etiqueta.');
+            const nutrition = await readNutritionLabelImage(imageBase64, imageMimeType, await getStoreState());
+            if (nutrition.nombre) setNewNombre(nutrition.nombre);
+            if (nutrition.kcal_100g != null) setNewKcal(String(Number(nutrition.kcal_100g.toFixed(1))));
+            if (nutrition.proteina_100g != null) setNewProt(String(Number(nutrition.proteina_100g.toFixed(1))));
+            if (nutrition.carbohidratos_100g != null) setNewCarbs(String(Number(nutrition.carbohidratos_100g.toFixed(1))));
+            if (nutrition.grasas_100g != null) setNewGrasas(String(Number(nutrition.grasas_100g.toFixed(1))));
+            setLabelVerified(false);
+            Alert.alert('Lectura preliminar', 'Revisa cada valor contra la etiqueta original. La lectura automática puede equivocarse y no se guardará hasta que confirmes los datos.');
+        } catch (error) {
+            Alert.alert('No se pudo leer la etiqueta', error.message);
+        } finally {
+            setReadingLabel(false);
+        }
+    };
+
     const handleSaveCustomFood = async () => {
-        if (!newNombre.trim() || !newKcal.trim()) {
-            Alert.alert('Campos obligatorios', 'Introduce al menos el nombre y las calorías por 100g.');
+        if (!newNombre.trim() || [newKcal, newProt, newCarbs, newGrasas].some((value) => value.trim() === '' || !Number.isFinite(Number(value)) || Number(value) < 0)) {
+            Alert.alert('Faltan valores', 'Introduce el nombre y las calorías, proteínas, carbohidratos y grasas por 100 g. Escribe 0 si la etiqueta indica cero.');
+            return;
+        }
+        if (!labelVerified) {
+            Alert.alert('Confirma los valores', 'Contrasta los cuatro valores por 100 g con la etiqueta y marca la confirmación antes de guardar.');
             return;
         }
         const created = await addCustomFood({
@@ -149,7 +193,7 @@ export default function AddMealScreen({ onNavigate }) {
         try {
             setLoading(true);
             const factor = cantGramos / 100;
-            const kcalItem = Math.round(Number(alimentoSeleccionado.kcal_100g || 0) * factor);
+            const kcalItem = Math.round(Number(alimentoSeleccionado.kcal_100g || 0) * factor * 10) / 10;
             const protItem = Math.round(Number(alimentoSeleccionado.proteina_100g || 0) * factor * 10) / 10;
             const carbItem = Math.round(Number(alimentoSeleccionado.carbohidratos_100g || 0) * factor * 10) / 10;
             const fatItem = Math.round(Number(alimentoSeleccionado.grasas_100g || 0) * factor * 10) / 10;
@@ -182,7 +226,7 @@ export default function AddMealScreen({ onNavigate }) {
 
             setAlimentoSeleccionado(null);
             setSearchQuery('');
-            setGramos('200');
+            setGramos('');
         } catch (error) {
             Alert.alert('Error al guardar', error.message);
         } finally {
@@ -198,7 +242,7 @@ export default function AddMealScreen({ onNavigate }) {
     };
 
     const factorPreview = (parseFloat(gramos) || 0) / 100;
-    const previewKcal = alimentoSeleccionado ? Math.round(Number(alimentoSeleccionado.kcal_100g || 0) * factorPreview) : 0;
+    const previewKcal = alimentoSeleccionado ? (Math.round(Number(alimentoSeleccionado.kcal_100g || 0) * factorPreview * 10) / 10) : 0;
     const previewProt = alimentoSeleccionado ? (Number(alimentoSeleccionado.proteina_100g || 0) * factorPreview).toFixed(1) : 0;
     const previewCarb = alimentoSeleccionado ? (Number(alimentoSeleccionado.carbohidratos_100g || 0) * factorPreview).toFixed(1) : 0;
     const previewFat = alimentoSeleccionado ? (Number(alimentoSeleccionado.grasas_100g || 0) * factorPreview).toFixed(1) : 0;
@@ -300,10 +344,10 @@ export default function AddMealScreen({ onNavigate }) {
                             )}
 
                             <Text style={[styles.label, { marginTop: 18 }]}>
-                                Alimentos frecuentes
+                                Tus alimentos guardados
                             </Text>
                             <View style={styles.presetsGrid}>
-                                {TRADITIONAL_FOOD_PRESETS.map((food) => (
+                                {customFoods.slice(0, 8).map((food) => (
                                     <TouchableOpacity
                                         key={food.id}
                                         style={styles.presetCard}
@@ -317,6 +361,7 @@ export default function AddMealScreen({ onNavigate }) {
                                         </Text>
                                     </TouchableOpacity>
                                 ))}
+                                {customFoods.length === 0 && <Text style={styles.emptyText}>Aún no has guardado alimentos propios.</Text>}
                             </View>
                         </View>
                     ) : (
@@ -438,7 +483,12 @@ export default function AddMealScreen({ onNavigate }) {
             >
                 <View style={styles.modalOverlay}>
                     <View style={styles.modalCard}>
+                        <ScrollView style={{ maxHeight: '85%' }} keyboardShouldPersistTaps="handled">
                         <Text style={styles.modalTitle}>Nuevo alimento (por 100g)</Text>
+                        <Text style={styles.labelHelp}>Fotografía la etiqueta para rellenar una lectura preliminar. Comprueba los datos contra el envase antes de guardarlos.</Text>
+                        <TouchableOpacity style={styles.cameraBtn} onPress={handleReadLabelPhoto} disabled={readingLabel}>
+                            {readingLabel ? <ActivityIndicator color="#000" /> : <Text style={styles.cameraBtnText}>📷 Fotografiar valores nutricionales</Text>}
+                        </TouchableOpacity>
 
                         <Text style={styles.modalLabel}>Nombre</Text>
                         <TextInput
@@ -446,7 +496,7 @@ export default function AddMealScreen({ onNavigate }) {
                             placeholder="Ej: Lomo embuchado o Yogur griego"
                             placeholderTextColor="#52525B"
                             value={newNombre}
-                            onChangeText={setNewNombre}
+                            onChangeText={(value) => { setNewNombre(value); setLabelVerified(false); }}
                         />
 
                         <Text style={styles.modalLabel}>Categoría</Text>
@@ -473,7 +523,7 @@ export default function AddMealScreen({ onNavigate }) {
                                     placeholderTextColor="#52525B"
                                     keyboardType="numeric"
                                     value={newKcal}
-                                    onChangeText={setNewKcal}
+                                    onChangeText={(value) => { setNewKcal(value); setLabelVerified(false); }}
                                 />
                             </View>
                             <View style={{ flex: 1 }}>
@@ -484,7 +534,7 @@ export default function AddMealScreen({ onNavigate }) {
                                     placeholderTextColor="#52525B"
                                     keyboardType="numeric"
                                     value={newProt}
-                                    onChangeText={setNewProt}
+                                    onChangeText={(value) => { setNewProt(value); setLabelVerified(false); }}
                                 />
                             </View>
                         </View>
@@ -498,7 +548,7 @@ export default function AddMealScreen({ onNavigate }) {
                                     placeholderTextColor="#52525B"
                                     keyboardType="numeric"
                                     value={newCarbs}
-                                    onChangeText={setNewCarbs}
+                                    onChangeText={(value) => { setNewCarbs(value); setLabelVerified(false); }}
                                 />
                             </View>
                             <View style={{ flex: 1 }}>
@@ -509,10 +559,15 @@ export default function AddMealScreen({ onNavigate }) {
                                     placeholderTextColor="#52525B"
                                     keyboardType="numeric"
                                     value={newGrasas}
-                                    onChangeText={setNewGrasas}
+                                    onChangeText={(value) => { setNewGrasas(value); setLabelVerified(false); }}
                                 />
                             </View>
                         </View>
+
+                        <TouchableOpacity style={styles.verifyRow} onPress={() => setLabelVerified((checked) => !checked)}>
+                            <Text style={styles.verifyBox}>{labelVerified ? '✓' : ''}</Text>
+                            <Text style={styles.verifyText}>He comprobado nombre y valores por 100 g contra la etiqueta original.</Text>
+                        </TouchableOpacity>
 
                         <View style={styles.modalActions}>
                             <TouchableOpacity
@@ -528,6 +583,7 @@ export default function AddMealScreen({ onNavigate }) {
                                 <Text style={styles.modalConfirmText}>Guardar alimento</Text>
                             </TouchableOpacity>
                         </View>
+                        </ScrollView>
                     </View>
                 </View>
             </Modal>
@@ -711,6 +767,12 @@ const styles = StyleSheet.create({
         borderColor: '#27272E',
     },
     modalTitle: { color: '#FAFAFA', fontSize: 18, fontWeight: '700', marginBottom: 14 },
+    labelHelp: { color: '#A1A1AA', fontSize: 12, lineHeight: 17, marginBottom: 10 },
+    cameraBtn: { backgroundColor: '#34D399', borderRadius: 10, paddingVertical: 11, alignItems: 'center', marginBottom: 14 },
+    cameraBtnText: { color: '#000000', fontSize: 13, fontWeight: '700' },
+    verifyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6, marginBottom: 12 },
+    verifyBox: { width: 22, height: 22, textAlign: 'center', textAlignVertical: 'center', borderRadius: 5, borderColor: '#34D399', borderWidth: 1, color: '#34D399', fontWeight: '700' },
+    verifyText: { color: '#A1A1AA', fontSize: 12, flex: 1 },
     modalLabel: { color: '#A1A1AA', fontSize: 12, fontWeight: '600', marginBottom: 6 },
     modalInput: {
         backgroundColor: '#18181C',

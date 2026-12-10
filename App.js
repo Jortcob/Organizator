@@ -8,6 +8,7 @@ import {
     StatusBar,
     Platform,
     ActivityIndicator,
+    ScrollView,
 } from 'react-native';
 import DashboardScreen from './DashboardScreen';
 import AnalyticsScreen from './AnalyticsScreen';
@@ -25,6 +26,7 @@ import {
     getAuthSession,
     subscribeAuth,
     getStoreState,
+    logoutUser,
 } from './dataStore';
 
 const BOTTOM_TABS = [
@@ -42,6 +44,7 @@ export default function App() {
     const [onboardingStep, setOnboardingStep] = useState(1);
     const [currentScreen, setCurrentScreen] = useState('dashboard');
     const [celebration, setCelebration] = useState({ visible: false, goalTitle: '', message: '' });
+    const [databaseStartupError, setDatabaseStartupError] = useState('');
 
     const refreshAuthProfileState = async (session) => {
         if (!session) {
@@ -49,10 +52,16 @@ export default function App() {
             setOnboardingStep(1);
             return;
         }
-        const st = await getStoreState(true);
-        const p = st?.profile || {};
-        setOnboardingPending(p.onboarding_completed === false);
-        setOnboardingStep(p.onboarding_step || 1);
+        try {
+            const st = await getStoreState(true);
+            const p = st?.profile || {};
+            setOnboardingPending(p.onboarding_completed === false);
+            setOnboardingStep(p.onboarding_step || 1);
+            setDatabaseStartupError('');
+        } catch (error) {
+            setOnboardingPending(false);
+            setDatabaseStartupError(error?.message || 'No se pudieron cargar tus datos desde Supabase.');
+        }
     };
 
     useEffect(() => {
@@ -124,6 +133,31 @@ export default function App() {
                 <View style={styles.loadingAuthWrap}>
                     <ActivityIndicator color="#38BDF8" size="large" />
                 </View>
+            </SafeAreaView>
+        );
+    }
+
+    if (authSession && databaseStartupError) {
+        return (
+            <SafeAreaView style={styles.safeContainer}>
+                <StatusBar barStyle="light-content" backgroundColor="#000000" />
+                <ScrollView contentContainerStyle={styles.databaseErrorWrap}>
+                    <Text style={styles.databaseErrorIcon}>☁️</Text>
+                    <Text style={styles.databaseErrorTitle}>No se pudieron cargar tus datos</Text>
+                    <Text style={styles.databaseErrorText}>{databaseStartupError}</Text>
+                    <Text style={styles.databaseErrorHint}>
+                        Comprueba que ejecutaste la migración de Supabase y que la URL y la clave pública del proyecto están configuradas. Después, vuelve a intentarlo.
+                    </Text>
+                    <TouchableOpacity
+                        style={styles.databaseRetryButton}
+                        onPress={() => refreshAuthProfileState(authSession)}
+                    >
+                        <Text style={styles.databaseRetryText}>Reintentar conexión</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.databaseLogoutButton} onPress={logoutUser}>
+                        <Text style={styles.databaseLogoutText}>Cerrar sesión</Text>
+                    </TouchableOpacity>
+                </ScrollView>
             </SafeAreaView>
         );
     }
@@ -261,4 +295,19 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         backgroundColor: '#000000',
     },
+    databaseErrorWrap: {
+        flexGrow: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 28,
+        backgroundColor: '#000000',
+    },
+    databaseErrorIcon: { fontSize: 42, marginBottom: 16 },
+    databaseErrorTitle: { color: '#FAFAFA', fontSize: 22, fontWeight: '700', textAlign: 'center', marginBottom: 12 },
+    databaseErrorText: { color: '#FCA5A5', fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 12 },
+    databaseErrorHint: { color: '#A1A1AA', fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 24 },
+    databaseRetryButton: { backgroundColor: '#38BDF8', borderRadius: 12, paddingVertical: 13, paddingHorizontal: 20, width: '100%', alignItems: 'center' },
+    databaseRetryText: { color: '#082F49', fontSize: 15, fontWeight: '700' },
+    databaseLogoutButton: { paddingVertical: 14, marginTop: 6 },
+    databaseLogoutText: { color: '#A1A1AA', fontSize: 14 },
 });

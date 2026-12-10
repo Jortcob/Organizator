@@ -16,6 +16,7 @@ import {
     addWorkSession,
     deleteWorkSession,
 } from './dataStore';
+import DateTimePickerField from './DateTimePickerField';
 
 function parseHHMMToMinutes(hhmm) {
     if (!hhmm || !String(hhmm).includes(':')) return null;
@@ -53,10 +54,10 @@ export default function WorkScreen({ onNavigate }) {
     const [manualModalVisible, setManualModalVisible] = useState(false);
     const [manualDate, setManualDate] = useState(todayDefault);
     const [isSplitShift, setIsSplitShift] = useState(false);
-    const [t1Start, setT1Start] = useState('09:00');
-    const [t1End, setT1End] = useState('14:00');
-    const [t2Start, setT2Start] = useState('15:30');
-    const [t2End, setT2End] = useState('18:30');
+    const [t1Start, setT1Start] = useState('');
+    const [t1End, setT1End] = useState('');
+    const [t2Start, setT2Start] = useState('');
+    const [t2End, setT2End] = useState('');
     const [breakMinutesInput, setBreakMinutesInput] = useState('15');
     const [manualRate, setManualRate] = useState('45');
     const [extraHoursInput, setExtraHoursInput] = useState('0');
@@ -78,9 +79,17 @@ export default function WorkScreen({ onNavigate }) {
                 if (Number(p.precio_hora_extra) > 0) {
                     setExtraRateInput(String(p.precio_hora_extra));
                 }
-                if (p.horario_laboral_inicio) setT1Start(p.horario_laboral_inicio);
-                if (p.horario_laboral_fin && !p.jornada_partida) setT1End(p.horario_laboral_fin);
-                if (typeof p.jornada_partida === 'boolean') setIsSplitShift(p.jornada_partida);
+                const weekDayKey = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'][new Date().getDay()];
+                const todaySchedule = p.horario_semanal?.[weekDayKey] || [];
+                if (todaySchedule[0]?.inicio) setT1Start(todaySchedule[0].inicio);
+                else if (p.horario_laboral_inicio) setT1Start(p.horario_laboral_inicio);
+                if (todaySchedule[0]?.fin) setT1End(todaySchedule[0].fin);
+                else if (p.horario_laboral_fin && !p.jornada_partida) setT1End(p.horario_laboral_fin);
+                if (todaySchedule[1]) {
+                    setIsSplitShift(true);
+                    setT2Start(todaySchedule[1].inicio || '');
+                    setT2End(todaySchedule[1].fin || '');
+                } else if (typeof p.jornada_partida === 'boolean') setIsSplitShift(p.jornada_partida);
                 setLoading(false);
             }
         });
@@ -560,13 +569,7 @@ export default function WorkScreen({ onNavigate }) {
                                         Ayer
                                     </Text>
                                 </TouchableOpacity>
-                                <TextInput
-                                    style={styles.dateInput}
-                                    value={manualDate}
-                                    onChangeText={setManualDate}
-                                    placeholder="AAAA-MM-DD"
-                                    placeholderTextColor="#52525B"
-                                />
+                                <DateTimePickerField style={styles.dateInput} mode="date" value={manualDate} onChange={setManualDate} />
                             </View>
 
                             {/* Tipo de jornada */}
@@ -595,20 +598,8 @@ export default function WorkScreen({ onNavigate }) {
                                 {isSplitShift ? 'Turno mañana (Inicio — Fin)' : 'Horario (Inicio — Fin)'}
                             </Text>
                             <View style={styles.twoCol}>
-                                <TextInput
-                                    style={[styles.modalInput, { flex: 1 }]}
-                                    value={t1Start}
-                                    onChangeText={setT1Start}
-                                    placeholder="09:00"
-                                    placeholderTextColor="#52525B"
-                                />
-                                <TextInput
-                                    style={[styles.modalInput, { flex: 1 }]}
-                                    value={t1End}
-                                    onChangeText={setT1End}
-                                    placeholder="14:00"
-                                    placeholderTextColor="#52525B"
-                                />
+                                <DateTimePickerField style={[styles.modalInput, { flex: 1 }]} mode="time" value={t1Start} onChange={setT1Start} placeholder="Inicio" />
+                                <DateTimePickerField style={[styles.modalInput, { flex: 1 }]} mode="time" value={t1End} onChange={setT1End} placeholder="Fin" />
                             </View>
 
                             {/* Turno 2 si partida */}
@@ -616,20 +607,8 @@ export default function WorkScreen({ onNavigate }) {
                                 <>
                                     <Text style={styles.inputLabel}>Turno tarde (Inicio — Fin)</Text>
                                     <View style={styles.twoCol}>
-                                        <TextInput
-                                            style={[styles.modalInput, { flex: 1 }]}
-                                            value={t2Start}
-                                            onChangeText={setT2Start}
-                                            placeholder="15:30"
-                                            placeholderTextColor="#52525B"
-                                        />
-                                        <TextInput
-                                            style={[styles.modalInput, { flex: 1 }]}
-                                            value={t2End}
-                                            onChangeText={setT2End}
-                                            placeholder="18:30"
-                                            placeholderTextColor="#52525B"
-                                        />
+                                        <DateTimePickerField style={[styles.modalInput, { flex: 1 }]} mode="time" value={t2Start} onChange={setT2Start} placeholder="Inicio" />
+                                        <DateTimePickerField style={[styles.modalInput, { flex: 1 }]} mode="time" value={t2End} onChange={setT2End} placeholder="Fin" />
                                     </View>
                                 </>
                             )}

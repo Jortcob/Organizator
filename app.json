@@ -6,6 +6,15 @@
     "ios": {
       "bundleIdentifier": "com.jiote.organizator"
     },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Autoriza a Organizator a usar la cámara para leer etiquetas nutricionales."
+        }
+      ],
+      "@react-native-community/datetimepicker"
+    ],
     "web": {
       "bundler": "metro",
       "display": "standalone",

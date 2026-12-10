@@ -1,5 +1,6 @@
 import 'react-native-url-polyfill/auto';
 import { createClient } from '@supabase/supabase-js';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const rawUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
 const rawKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -9,8 +10,9 @@ const supabaseAnonKey = rawKey || 'sb_publishable_wiV32ExGgwbzD80mp8lrtw_wy-w1Zb
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
-        persistSession: false,
-        autoRefreshToken: false,
+        storage: AsyncStorage,
+        persistSession: true,
+        autoRefreshToken: true,
         detectSessionInUrl: false,
     },
 });

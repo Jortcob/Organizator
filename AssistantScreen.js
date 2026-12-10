@@ -12,7 +12,7 @@ import {
     Modal,
     Alert,
 } from 'react-native';
-import { getStoreState, subscribeStore, updateProfileAndGoals } from './dataStore';
+import { getStoreState, subscribeStore, updateProfileAndGoals, addUserExercise, addWorkoutRoutine } from './dataStore';
 import {
     fetchWeather,
     calculateGymRecommendation,
@@ -20,7 +20,7 @@ import {
 } from './aiAssistant';
 
 const QUICK_ACTIONS = [
-    { id: 'gym', label: '🏋️‍♂️ ¿A qué hora voy al gym hoy?', query: '¿A qué hora exacta me recomiendas ir hoy a mi gimnasio según la afluencia y el tiempo, y qué grupo muscular debo entrenar?' },
+    { id: 'gym', label: '🏋️‍♂️ ¿Cuándo tengo un hueco para entrenar?', query: '¿Qué huecos tengo hoy según mi horario confirmado y las citas registradas? Indica si faltan datos.' },
     { id: 'afternoon', label: '⚡ Organiza mi tarde', query: 'Organiza el resto de mi tarde teniendo en cuenta mi jornada, descansos y citas pendientes.' },
     { id: 'macros', label: '🥩 ¿Qué me falta para mis macros?', query: 'Revisa las comidas y calorías que llevo hoy. ¿Qué me recomiendas comer o cenar para completar mis objetivos?' },
     { id: 'agenda', label: '📅 Repasar citas y tareas', query: '¿Qué citas o tareas tengo pendientes para hoy y cuáles quedaron olvidadas para reprogramar?' },
@@ -43,22 +43,24 @@ export default function AssistantScreen({ onNavigate }) {
     const [configModalOpen, setConfigModalOpen] = useState(false);
     const [cfgCiudad, setCfgCiudad] = useState('');
     const [cfgGym, setCfgGym] = useState('');
-    const [cfgHorario, setCfgHorario] = useState('tarde');
+    const [cfgHorario, setCfgHorario] = useState('');
+    const [cfgProvider, setCfgProvider] = useState('gemini');
     const [cfgApiKey, setCfgApiKey] = useState('');
     const [savingCfg, setSavingCfg] = useState(false);
 
     const refreshData = async (state) => {
         const p = state?.profile || {};
-        const cityName = p.ciudad || 'Madrid';
+        const cityName = p.ciudad || '';
         const w = await fetchWeather(cityName);
         setWeather(w);
         const g = calculateGymRecommendation(state, w);
         setGymRec(g);
 
         setCfgCiudad(cityName);
-        setCfgGym(p.gimnasio_nombre || 'Basic-Fit Centro');
-        setCfgHorario(p.horario_preferido_gym || 'tarde');
-        setCfgApiKey(p.gemini_api_key || '');
+        setCfgGym(p.gimnasio_nombre || '');
+        setCfgHorario(p.horario_preferido_gym || '');
+        setCfgProvider(p.ai_provider || 'gemini');
+        setCfgApiKey(p.ai_api_key || p.gemini_api_key || '');
     };
 
     useEffect(() => {
@@ -93,9 +95,41 @@ export default function AssistantScreen({ onNavigate }) {
 
         try {
             const res = await askPersonalAssistant(q, storeState, weather);
+            let responseText = res.text;
+            if (res.action?.type === 'routine') {
+                const routineExercises = [];
+                const availableExercises = [...(storeState?.exercises || [])];
+                for (const exercise of res.action.exercises) {
+                    const normalizedName = exercise.name.trim().toLowerCase();
+                    let existing = availableExercises.find((item) => item.nombre.trim().toLowerCase() === normalizedName);
+                    if (!existing) {
+                        existing = await addUserExercise({ nombre: exercise.name, grupo_muscular: exercise.muscle_group || '' });
+                        availableExercises.push(existing);
+                    }
+                    const sets = Array.isArray(exercise.sets)
+                        ? exercise.sets.map((set) => ({ reps: set.reps ?? null, peso: set.weight_kg ?? set.peso ?? null }))
+                        : exercise.sets
+                            ? Array.from({ length: Math.min(20, Number(exercise.sets) || 1) }, () => ({ reps: exercise.reps ?? null, peso: exercise.weight_kg ?? null }))
+                            : [{ reps: exercise.reps ?? null, peso: exercise.weight_kg ?? null }];
+                    routineExercises.push({
+                        exerciseId: existing.id,
+                        nombre: existing.nombre,
+                        grupo_muscular: existing.grupo_muscular,
+                        descanso_segundos: existing.descanso_segundos,
+                        sets,
+                    });
+                }
+                const savedRoutine = await addWorkoutRoutine({
+                    nombre: res.action.name,
+                    dias: Array.isArray(res.action.days) ? res.action.days : [],
+                    ejercicios: routineExercises,
+                    instrucciones: res.action.message || '',
+                });
+                responseText = `He guardado «${savedRoutine.nombre}» en Mis rutinas. ${res.action.message || ''}`.trim();
+            }
             setCurrentResponse({
                 query: q,
-                text: res.text,
+                text: responseText,
                 source: res.source,
                 timestamp: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
             });
@@ -115,10 +149,12 @@ export default function AssistantScreen({ onNavigate }) {
         try {
             setSavingCfg(true);
             const updated = await updateProfileAndGoals({
-                ciudad: cfgCiudad.trim() || 'Madrid',
-                gimnasio_nombre: cfgGym.trim() || 'Basic-Fit Centro',
+                ciudad: cfgCiudad.trim(),
+                gimnasio_nombre: cfgGym.trim(),
                 horario_preferido_gym: cfgHorario,
-                gemini_api_key: cfgApiKey.trim(),
+                ai_provider: cfgProvider,
+                ai_api_key: cfgApiKey.trim(),
+                gemini_api_key: cfgProvider === 'gemini' ? cfgApiKey.trim() : '',
             });
             const state = await getStoreState(true);
             setStoreState(state);
@@ -132,14 +168,13 @@ export default function AssistantScreen({ onNavigate }) {
         }
     };
 
-    const hasApiKey = !!((storeState?.profile?.gemini_api_key || '').trim() ||
-        (typeof process !== 'undefined' && process.env && process.env.EXPO_PUBLIC_GEMINI_API_KEY));
+    const hasApiKey = !!((storeState?.profile?.ai_api_key || storeState?.profile?.gemini_api_key || '').trim());
 
     if (loadingData || !gymRec || !weather) {
         return (
             <View style={styles.loadingWrap}>
                 <ActivityIndicator color="#38BDF8" size="large" />
-                <Text style={styles.loadingText}>Sincronizando ubicación, afluencia y clima...</Text>
+                <Text style={styles.loadingText}>Consultando agenda y datos disponibles...</Text>
             </View>
         );
     }
@@ -190,7 +225,7 @@ export default function AssistantScreen({ onNavigate }) {
                         <View style={styles.statusRow}>
                             <Text style={styles.statusLabel}>Motor IA:</Text>
                             <Text style={[styles.statusValue, { color: hasApiKey ? '#34D399' : '#F59E0B' }]}>
-                                {hasApiKey ? 'Google Gemini 2.0 Flash activo ✓' : 'Pendiente de clave API (pulsa ⚙️)'}
+                                {hasApiKey ? `${({ gemini: 'Gemini', openai: 'OpenAI', claude: 'Claude Haiku 5.5', deepseek: 'DeepSeek' }[storeState?.profile?.ai_provider || 'gemini'])} conectado ✓` : 'Pendiente de clave API (pulsa ⚙️)'}
                             </Text>
                         </View>
                     </View>
@@ -199,33 +234,31 @@ export default function AssistantScreen({ onNavigate }) {
                     <View style={styles.gymCard}>
                         <View style={styles.gymHeader}>
                             <View style={{ flex: 1 }}>
-                                <Text style={styles.gymOverline}>Momento óptimo de entreno</Text>
+                                <Text style={styles.gymOverline}>Horario y disponibilidad</Text>
                                 <Text style={styles.gymNameText}>{gymRec.gymName}</Text>
                             </View>
                             <View style={styles.bestTimeBadge}>
-                                <Text style={styles.bestTimeText}>{gymRec.bestSlot.timeLabel}</Text>
+                                <Text style={styles.bestTimeText}>{gymRec.bestSlot?.timeLabel || 'Sin franja libre'}</Text>
                             </View>
                         </View>
 
                         <View style={styles.gymKpisRow}>
                             <View style={styles.gymKpiItem}>
                                 <Text style={styles.gymKpiLabel}>Afluencia</Text>
-                                <Text style={[styles.gymKpiValue, { color: gymRec.bestSlot.crowdColor }]}>
-                                    {gymRec.bestSlot.crowd}% ({gymRec.bestSlot.crowdLabel})
-                                </Text>
+                                <Text style={styles.gymKpiValue}>Sin datos verificables</Text>
                             </View>
                             <View style={styles.gymDivider} />
                             <View style={styles.gymKpiItem}>
                                 <Text style={styles.gymKpiLabel}>Clima en la zona</Text>
                                 <Text style={styles.gymKpiValue}>
-                                    {gymRec.bestSlot.temp}°C {gymRec.bestSlot.weatherIcon}
+                                    {weather.unavailable ? 'No disponible' : `${gymRec.bestSlot?.temp ?? '—'}°C ${gymRec.bestSlot?.weatherIcon || ''}`}
                                 </Text>
                             </View>
                             <View style={styles.gymDivider} />
                             <View style={styles.gymKpiItem}>
-                                <Text style={styles.gymKpiLabel}>Objetivo hoy</Text>
+                                <Text style={styles.gymKpiLabel}>Rutina que has indicado</Text>
                                 <Text style={[styles.gymKpiValue, { color: '#FB7185' }]}>
-                                    {gymRec.suggestedMuscle}
+                                    {gymRec.userRoutine || 'No has guardado una rutina'}
                                 </Text>
                             </View>
                         </View>
@@ -235,35 +268,34 @@ export default function AssistantScreen({ onNavigate }) {
                             <Text style={styles.tipText}>{gymRec.fuelTip}</Text>
                         </View>
 
-                        <Text style={styles.hoursStripTitle}>Curva de afluencia por horas ({weather.city})</Text>
+                    <Text style={styles.hoursStripTitle}>{gymRec.scheduleAvailability === 'available' ? 'Franjas según tu horario y citas (afluencia desconocida)' : 'Completa tu horario laboral para calcular franjas libres'}</Text>
                         <ScrollView
                             horizontal
                             showsHorizontalScrollIndicator={false}
                             contentContainerStyle={styles.hoursScroll}
                         >
-                            {gymRec.slots.map((s) => {
-                                const isBest = s.hour === gymRec.bestSlot.hour;
+                            {gymRec.slots.length ? gymRec.slots.map((s) => {
+                                const isBest = s.hour === gymRec.bestSlot?.hour;
                                 return (
                                     <View
                                         key={s.hour}
                                         style={[
                                             styles.hourCard,
                                             isBest && styles.hourCardBest,
-                                            !s.isFree && styles.hourCardBusy,
+                                            s.isFree === false && styles.hourCardBusy,
                                         ]}
                                     >
                                         <Text style={[styles.hourTime, isBest && styles.hourTimeBest]}>
                                             {s.timeLabel}
                                         </Text>
-                                        <View style={[styles.crowdBar, { backgroundColor: s.crowdColor, height: Math.max(12, Math.round(s.crowd * 0.45)) }]} />
-                                        <Text style={styles.hourCrowdVal}>{s.crowd}%</Text>
-                                        <Text style={styles.hourWeatherIcon}>{s.weatherIcon}</Text>
+                                        <Text style={styles.hourCrowdVal}>{s.isFree === true ? 'Libre' : s.isFree === false ? 'Ocupado' : '—'}</Text>
+                                        <Text style={styles.hourWeatherIcon}>{s.weatherIcon || '—'}</Text>
                                         <Text style={styles.hourFreeTag}>
-                                            {isBest ? 'Óptimo' : s.isFree ? 'Libre' : 'Ocupado'}
+                                            {isBest ? 'Franja' : s.isFree === true ? 'Libre' : s.isFree === false ? 'Ocupado' : 'Sin datos'}
                                         </Text>
                                     </View>
                                 );
-                            })}
+                            }) : <Text style={styles.loadingResultText}>No quedan franjas disponibles hoy.</Text>}
                         </ScrollView>
                     </View>
 
@@ -334,17 +366,17 @@ export default function AssistantScreen({ onNavigate }) {
                                 <View style={styles.resultBadgeRow}>
                                     <View style={[
                                         styles.sourceBadge,
-                                        currentResponse.source === 'gemini' && styles.sourceBadgeGemini,
+                                        ['gemini', 'openai', 'claude', 'deepseek'].includes(currentResponse.source) && styles.sourceBadgeGemini,
                                         currentResponse.source === 'config_required' && styles.sourceBadgeConfig,
                                         currentResponse.source === 'offline_fallback' && styles.sourceBadgeOffline,
                                     ]}>
                                         <Text style={[
                                             styles.sourceBadgeText,
-                                            currentResponse.source === 'gemini' && { color: '#34D399' },
+                                            ['gemini', 'openai', 'claude', 'deepseek'].includes(currentResponse.source) && { color: '#34D399' },
                                             currentResponse.source === 'config_required' && { color: '#F59E0B' },
                                             currentResponse.source === 'offline_fallback' && { color: '#94A3B8' },
                                         ]}>
-                                            {currentResponse.source === 'gemini' ? 'Google Gemini AI' : currentResponse.source === 'config_required' ? 'Aviso de configuración' : 'Motor local (Sin conexión con Gemini)'}
+                                            {({ gemini: 'Google Gemini AI', openai: 'OpenAI', claude: 'Claude Haiku 5.5', deepseek: 'DeepSeek' }[currentResponse.source]) || (currentResponse.source === 'config_required' ? 'Aviso de configuración' : 'Respuesta sin conexión')}
                                         </Text>
                                     </View>
                                     <Text style={styles.resultTime}>{currentResponse.timestamp}</Text>
@@ -357,7 +389,7 @@ export default function AssistantScreen({ onNavigate }) {
                                         style={styles.configActionBtn}
                                         onPress={() => setConfigModalOpen(true)}
                                     >
-                                        <Text style={styles.configActionBtnText}>Configurar clave de Gemini ahora →</Text>
+                                        <Text style={styles.configActionBtnText}>Configurar proveedor de IA →</Text>
                                     </TouchableOpacity>
                                 )}
                             </View>
@@ -373,7 +405,7 @@ export default function AssistantScreen({ onNavigate }) {
                 </View>
             </ScrollView>
 
-            {/* Modal de Configuración (Ciudad, Gimnasio y Clave Gemini) */}
+            {/* Modal de Configuración (Ciudad, gimnasio y proveedor de IA) */}
             <Modal
                 visible={configModalOpen}
                 transparent
@@ -385,7 +417,7 @@ export default function AssistantScreen({ onNavigate }) {
                         <ScrollView showsVerticalScrollIndicator={false}>
                             <Text style={styles.modalTitle}>Configurar Ubicación, Gym e IA</Text>
                             <Text style={styles.modalSub}>
-                                Ajusta estos datos para que el asistente consulte la afluencia y el clima correctos.
+                                El clima se consulta cuando hay datos disponibles. La app aún no tiene una fuente de afluencia real para gimnasios.
                             </Text>
 
                             <Text style={styles.modalLabel}>Tu ciudad (para clima en tiempo real)</Text>
@@ -393,7 +425,7 @@ export default function AssistantScreen({ onNavigate }) {
                                 style={styles.modalInput}
                                 value={cfgCiudad}
                                 onChangeText={setCfgCiudad}
-                                placeholder="Ej: Madrid, Barcelona, Valencia, Alicante..."
+                                placeholder="Tu ciudad"
                                 placeholderTextColor="#52525B"
                             />
 
@@ -402,7 +434,7 @@ export default function AssistantScreen({ onNavigate }) {
                                 style={styles.modalInput}
                                 value={cfgGym}
                                 onChangeText={setCfgGym}
-                                placeholder="Ej: Basic-Fit Gran Vía, McFit, Fitness Park..."
+                                placeholder="Nombre de tu gimnasio"
                                 placeholderTextColor="#52525B"
                             />
 
@@ -426,17 +458,30 @@ export default function AssistantScreen({ onNavigate }) {
                                 ))}
                             </View>
 
-                            <Text style={styles.modalLabel}>Clave API de Google Gemini (Para IA real)</Text>
+                            <Text style={styles.modalLabel}>Proveedor de IA</Text>
+                            <View style={styles.prefRow}>
+                                {[
+                                    { id: 'gemini', label: 'Gemini' },
+                                    { id: 'openai', label: 'ChatGPT' },
+                                    { id: 'claude', label: 'Claude Haiku' },
+                                    { id: 'deepseek', label: 'DeepSeek' },
+                                ].map((provider) => (
+                                    <TouchableOpacity key={provider.id} style={[styles.prefPill, cfgProvider === provider.id && styles.prefPillActive]} onPress={() => setCfgProvider(provider.id)}>
+                                        <Text style={[styles.prefPillText, cfgProvider === provider.id && styles.prefPillTextActive]}>{provider.label}</Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                            <Text style={styles.modalLabel}>Tu clave API de {cfgProvider === 'openai' ? 'OpenAI' : cfgProvider === 'claude' ? 'Anthropic' : cfgProvider === 'deepseek' ? 'DeepSeek' : 'Google Gemini'}</Text>
                             <TextInput
                                 style={styles.modalInput}
                                 value={cfgApiKey}
                                 onChangeText={setCfgApiKey}
-                                placeholder="AIzaSy..."
+                                placeholder="Pega aquí tu clave API"
                                 placeholderTextColor="#52525B"
                                 secureTextEntry
                             />
                             <Text style={styles.helpText}>
-                                Para que la IA procese tus datos con un modelo de lenguaje real, genera una clave gratuita en aistudio.google.com (toma 1 min y no pide tarjeta) y pégala aquí o en tu archivo .env.
+                                Conecta tu propia cuenta del proveedor elegido. Claude usa Haiku 5.5 con respuestas limitadas para reducir consumo. El uso y la facturación dependen del proveedor; la clave se guarda en tu perfil.
                             </Text>
 
                             <View style={styles.modalActions}>
@@ -714,7 +759,7 @@ const styles = StyleSheet.create({
         borderColor: '#27272E',
         marginBottom: 14,
     },
-    prefRow: { flexDirection: 'row', gap: 6, marginBottom: 14 },
+    prefRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
     prefPill: {
         flex: 1,
         backgroundColor: '#18181C',

@@ -2,21 +2,16 @@ import { supabase } from './supabase';
 
 const LEGACY_STORAGE_KEY = '@organizator_store_v1';
 const SESSION_KEY = '@organizator_auth_session_v1';
-const USERS_KEY = '@organizator_users_registry_v1';
 
 const getUserStorageKey = (email) =>
     `@organizator_store_user_${String(email || 'default').trim().toLowerCase()}`;
 
 const getTodayStr = () => new Date().toISOString().split('T')[0];
 
-const daysAgoStr = (days) => {
-    const d = new Date();
-    d.setDate(d.getDate() - days);
-    return d.toISOString().split('T')[0];
-};
+
 
 export function calculateAge(fechaNacimiento) {
-    if (!fechaNacimiento) return 28;
+    if (!fechaNacimiento) return null;
     const str = String(fechaNacimiento).trim();
     let d = null;
     if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
@@ -28,20 +23,25 @@ export function calculateAge(fechaNacimiento) {
     } else {
         d = new Date(str);
     }
-    if (!d || isNaN(d.getTime())) return 28;
+    if (!d || isNaN(d.getTime())) return null;
     const today = new Date();
     let age = today.getFullYear() - d.getFullYear();
     const m = today.getMonth() - d.getMonth();
     if (m < 0 || (m === 0 && today.getDate() < d.getDate())) age -= 1;
-    return age >= 12 && age <= 110 ? age : 28;
+    return age >= 12 && age <= 110 ? age : null;
 }
 
 export function calculateNutritionTargets(profile = {}) {
-    const peso = Number(profile.peso_actual) || 75;
-    const altura = Number(profile.altura_cm) || 175;
-    const pesoObj = Number(profile.peso_objetivo) || peso;
+    const peso = Number(profile.peso_actual) || 0;
+    const altura = Number(profile.altura_cm) || 0;
+    const rawPesoObj = Number(profile.peso_objetivo) || 0;
+    const pesoObj = rawPesoObj || peso;
     const age = calculateAge(profile.fecha_nacimiento);
-    const sexo = String(profile.sexo || 'hombre').toLowerCase();
+    const sexo = String(profile.sexo || '').toLowerCase();
+    const inferredGoal = profile.objetivo_nutricional || (rawPesoObj > 0 && rawPesoObj < peso - 1 ? 'definicion' : rawPesoObj > peso + 1 ? 'volumen' : null);
+    if (!peso || !altura || !age || !['hombre', 'mujer', 'otro'].includes(sexo) || !inferredGoal) {
+        return { tmb: null, maintenance: null, targetKcal: null, proteinG: null, carbsG: null, fatsG: null, inferredGoal };
+    }
 
     let s = 5;
     if (sexo === 'mujer') s = -161;
@@ -56,15 +56,11 @@ export function calculateNutritionTargets(profile = {}) {
         activo: 1.725,
         muy_activo: 1.9,
     };
-    const factor = activityFactors[profile.nivel_actividad] || 1.55;
+    const factor = activityFactors[profile.nivel_actividad];
+    if (!factor) return { tmb, maintenance: null, targetKcal: null, proteinG: null, carbsG: null, fatsG: null, inferredGoal };
     const maintenance = Math.round(tmb * factor);
 
-    let obj = profile.objetivo_nutricional;
-    if (!obj) {
-        if (pesoObj < peso - 1) obj = 'definicion';
-        else if (pesoObj > peso + 1) obj = 'volumen';
-        else obj = 'mantenimiento';
-    }
+    const obj = inferredGoal;
 
     let delta = 0;
     if (obj === 'definicion') delta = -400;
@@ -96,53 +92,55 @@ export const createDefaultProfile = () => ({
     correo: '',
     telefono: '',
     provincia: '',
-    ciudad: 'Madrid',
+    ciudad: '',
     direccion: '',
-    sexo: 'hombre',
-    nivel_actividad: 'moderado',
-    horas_sueno: 7.5,
-    hora_despertar: '07:30',
-    hora_dormir: '23:30',
-    prioridad_principal: 'equilibrio',
+    sexo: '',
+    nivel_actividad: '',
+    horas_sueno: 0,
+    hora_despertar: '',
+    hora_dormir: '',
+    prioridad_principal: '',
 
     // 2/4 Economía y jornada laboral (opcionales)
-    situacion_laboral: 'asalariado',
+    situacion_laboral: '',
     ingresos_fijos: 0,
-    horario_laboral_inicio: '09:00',
-    horario_laboral_fin: '18:00',
+    horario_laboral_inicio: '',
+    horario_laboral_fin: '',
+    horario_laboral_confirmado: false,
+    horario_semanal: {},
     jornada_partida: false,
     horario_turno2_inicio: '',
     horario_turno2_fin: '',
-    dias_laborables: 'L-V',
+    dias_laborables: '',
     precio_hora: 0,
     precio_hora_extra: 0,
     saldo_disponible: 0,
     objetivo_ahorro_mensual: 0,
     gastos_fijos: 0,
     presupuesto_comida_semanal: 0,
-    objetivo_horas_semanales: 40,
+    objetivo_horas_semanales: 0,
 
     // 3/4 Dieta y biometría
-    comidas_al_dia: 4,
+    comidas_al_dia: 0,
     peso_actual: 0,
     altura_cm: 0,
     peso_objetivo: 0,
-    objetivo_nutricional: 'mantenimiento',
-    tipo_dieta: 'omnivora',
+    objetivo_nutricional: '',
+    tipo_dieta: '',
     alergias_intolerancias: '',
-    objetivo_agua_litros: 2.5,
-    objetivo_calorico_diario: 2400,
-    objetivo_proteina_g: 150,
-    objetivo_carbohidratos_g: 250,
-    objetivo_grasas_g: 75,
+    objetivo_agua_litros: 0,
+    objetivo_calorico_diario: 0,
+    objetivo_proteina_g: 0,
+    objetivo_carbohidratos_g: 0,
+    objetivo_grasas_g: 0,
 
     // 4/4 Entrenamiento y rendimiento
-    deportes_practicados: ['Gimnasio / Fuerza'],
-    nivel_experiencia: 'intermedio',
-    objetivo_entrenos_semanales: 4,
-    duracion_sesion_minutos: 60,
-    material_disponible: 'gimnasio_comercial',
-    rutina_tipo: 'Torso / Pierna',
+    deportes_practicados: [],
+    nivel_experiencia: '',
+    objetivo_entrenos_semanales: 0,
+    duracion_sesion_minutos: 0,
+    material_disponible: '',
+    rutina_tipo: '',
     rutina_detalle: '',
     records_personales: '',
     pr_press_banca: '',
@@ -150,11 +148,14 @@ export const createDefaultProfile = () => ({
     pr_peso_muerto: '',
     pr_cardio: '',
     lesiones_limitaciones: '',
-    gimnasio_nombre: 'Basic-Fit Centro',
-    horario_preferido_gym: 'tarde',
+    gimnasio_nombre: '',
+    horario_preferido_gym: '',
     aviso_entreno_minutos: 30,
 
     // Meta
+    ai_provider: 'gemini',
+    ai_api_key: '',
+    // Campo legado: se conserva para migrar perfiles existentes.
     gemini_api_key: '',
     onboarding_completed: false,
     onboarding_step: 1,
@@ -168,241 +169,16 @@ const createCleanUserState = (profileOverrides = {}) => ({
     },
     customFoods: [],
     appointments: [],
+    exercises: [],
+    routines: [],
     workSessions: [],
     transactions: [],
     meals: [],
     workouts: [],
 });
 
-// Estado inicial realista si se usa sin cuenta
-const createDefaultState = () => {
-    const today = getTodayStr();
-    const yesterday = daysAgoStr(1);
-    const twoDaysAgo = daysAgoStr(2);
-    const fiveDaysAgo = daysAgoStr(5);
-
-    return {
-        profile: createDefaultProfile(),
-        customFoods: [],
-        appointments: [
-            {
-                id: 'apt-seed-1',
-                titulo: 'Revisión de objetivos semanales',
-                fecha: today,
-                hora: '17:30',
-                tipo: 'Reunión',
-                estado: 'pendiente',
-                nota: 'Repasar entregas pendientes y planificar bloques de mañana.',
-            },
-            {
-                id: 'apt-seed-2',
-                titulo: 'Llamada con gestoría',
-                fecha: yesterday,
-                hora: '11:00',
-                tipo: 'Cita',
-                estado: 'pendiente',
-                nota: 'Confirmar facturas del trimestre.',
-            },
-        ],
-        workSessions: [
-            {
-                id: 'wk-seed-1',
-                fecha: today,
-                hora_inicio: `${today}T09:00:00`,
-                hora_fin: `${today}T13:30:00`,
-                jornada_partida: false,
-                turno1_inicio: '09:00',
-                turno1_fin: '13:30',
-                turno2_inicio: '',
-                turno2_fin: '',
-                descanso_minutos: 15,
-                horas_ordinarias: 4.25,
-                horas_extra: 0,
-                precio_hora: 45,
-                precio_hora_extra: 60,
-                ingreso_generado: 191.25,
-                nota: 'Desarrollo de producto y seguimiento',
-            },
-            {
-                id: 'wk-seed-2',
-                fecha: yesterday,
-                hora_inicio: `${yesterday}T09:00:00`,
-                hora_fin: `${yesterday}T18:30:00`,
-                jornada_partida: true,
-                turno1_inicio: '09:00',
-                turno1_fin: '14:00',
-                turno2_inicio: '15:30',
-                turno2_fin: '18:30',
-                descanso_minutos: 20,
-                horas_ordinarias: 6.67,
-                horas_extra: 1.0,
-                precio_hora: 45,
-                precio_hora_extra: 60,
-                ingreso_generado: 360.15,
-                nota: 'Jornada partida con entrega a cliente',
-            },
-            {
-                id: 'wk-seed-3',
-                fecha: twoDaysAgo,
-                hora_inicio: `${twoDaysAgo}T09:00:00`,
-                hora_fin: `${twoDaysAgo}T16:30:00`,
-                jornada_partida: false,
-                turno1_inicio: '09:00',
-                turno1_fin: '16:30',
-                turno2_inicio: '',
-                turno2_fin: '',
-                descanso_minutos: 30,
-                horas_ordinarias: 7.0,
-                horas_extra: 0,
-                precio_hora: 45,
-                precio_hora_extra: 60,
-                ingreso_generado: 315.0,
-                nota: 'Planificación técnica',
-            },
-        ],
-        transactions: [
-            {
-                id: 'tx-seed-1',
-                fecha: `${today}T14:00:00`,
-                tipo: 'gasto',
-                categoria: 'Alimentación',
-                cantidad: 42.5,
-                descripcion: 'Carne de ternera, huevos camperos y arroz',
-            },
-            {
-                id: 'tx-seed-2',
-                fecha: `${yesterday}T11:20:00`,
-                tipo: 'gasto',
-                categoria: 'Infraestructura',
-                cantidad: 45.0,
-                descripcion: 'Servidores y dominio mensual',
-            },
-            {
-                id: 'tx-seed-3',
-                fecha: `${fiveDaysAgo}T10:00:00`,
-                tipo: 'ingreso',
-                categoria: 'Facturación',
-                cantidad: 1150.0,
-                descripcion: 'Proyecto de consultoría',
-            },
-        ],
-        meals: [
-            {
-                id: 'meal-seed-1',
-                fecha: today,
-                hora: '14:15',
-                nombre_personalizado: 'Almuerzo',
-                alimentos: [
-                    {
-                        nombre: 'Carne picada de ternera (15%)',
-                        gramos: 250,
-                        kcal: 538,
-                        proteina: 48.8,
-                        carbohidratos: 0,
-                        grasas: 37.5,
-                    },
-                    {
-                        nombre: 'Arroz blanco cocido',
-                        gramos: 220,
-                        kcal: 286,
-                        proteina: 5.9,
-                        carbohidratos: 61.6,
-                        grasas: 0.7,
-                    },
-                ],
-            },
-            {
-                id: 'meal-seed-2',
-                fecha: today,
-                hora: '09:30',
-                nombre_personalizado: 'Desayuno',
-                alimentos: [
-                    {
-                        nombre: 'Huevos camperos enteros',
-                        gramos: 240,
-                        kcal: 343,
-                        proteina: 31.2,
-                        carbohidratos: 2.6,
-                        grasas: 22.8,
-                    },
-                ],
-            },
-        ],
-        workouts: [
-            {
-                id: 'wko-seed-1',
-                fecha: today,
-                hora_inicio: '18:00',
-                duracion_minutos: 58,
-                gasto_calorico: 430,
-                tipo_entrenamiento: 'Fuerza - Torso',
-                tonelaje: 6840,
-                series_totales: 9,
-                ejercicios_detalle: [
-                    {
-                        nombre: 'Press de Banca Plano',
-                        grupo_muscular: 'Pectoral',
-                        series: [
-                            { serie: 1, peso: 80, reps: 8 },
-                            { serie: 2, peso: 80, reps: 8 },
-                            { serie: 3, peso: 82.5, reps: 7 },
-                        ],
-                    },
-                    {
-                        nombre: 'Remo con Barra',
-                        grupo_muscular: 'Espalda',
-                        series: [
-                            { serie: 1, peso: 75, reps: 10 },
-                            { serie: 2, peso: 75, reps: 10 },
-                            { serie: 3, peso: 75, reps: 9 },
-                        ],
-                    },
-                    {
-                        nombre: 'Press Militar con Barra',
-                        grupo_muscular: 'Hombros',
-                        series: [
-                            { serie: 1, peso: 50, reps: 8 },
-                            { serie: 2, peso: 50, reps: 8 },
-                            { serie: 3, peso: 50, reps: 7 },
-                        ],
-                    },
-                ],
-            },
-            {
-                id: 'wko-seed-2',
-                fecha: twoDaysAgo,
-                hora_inicio: '18:15',
-                duracion_minutos: 62,
-                gasto_calorico: 495,
-                tipo_entrenamiento: 'Fuerza - Pierna',
-                tonelaje: 9400,
-                series_totales: 8,
-                ejercicios_detalle: [
-                    {
-                        nombre: 'Sentadilla Trasera',
-                        grupo_muscular: 'Pierna',
-                        series: [
-                            { serie: 1, peso: 100, reps: 8 },
-                            { serie: 2, peso: 105, reps: 8 },
-                            { serie: 3, peso: 105, reps: 7 },
-                            { serie: 4, peso: 100, reps: 8 },
-                        ],
-                    },
-                    {
-                        nombre: 'Peso Muerto Convencional',
-                        grupo_muscular: 'Espalda / Pierna',
-                        series: [
-                            { serie: 1, peso: 120, reps: 5 },
-                            { serie: 2, peso: 125, reps: 5 },
-                            { serie: 3, peso: 125, reps: 5 },
-                            { serie: 4, peso: 120, reps: 5 },
-                        ],
-                    },
-                ],
-            },
-        ],
-    };
-};
+// La primera sesión empieza sin registros ficticios.
+const createDefaultState = () => createCleanUserState();
 
 // Memoria activa en sesión (funciona en iOS/Android/Web al instante)
 let memoryState = null;
@@ -493,23 +269,6 @@ function writeStorageItem(key, val) {
     }
 }
 
-function readUsersRegistry() {
-    try {
-        const raw = readStorageItem(USERS_KEY);
-        return raw ? JSON.parse(raw) : {};
-    } catch {
-        return {};
-    }
-}
-
-function writeUsersRegistry(reg) {
-    try {
-        writeStorageItem(USERS_KEY, JSON.stringify(reg));
-    } catch {
-        // Ignorar
-    }
-}
-
 function notifyAuthListeners() {
     authListeners.forEach((fn) => {
         try {
@@ -529,18 +288,9 @@ export async function getAuthSession() {
     if (activeAuthSession) return activeAuthSession;
 
     try {
-        const raw = readStorageItem(SESSION_KEY);
-        if (raw) {
-            activeAuthSession = JSON.parse(raw);
-            return activeAuthSession;
-        }
-    } catch {
-        // Ignorar
-    }
-
-    try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user?.email) {
+        const { data: { session } } = await supabase.auth.getSession();
+        const user = session?.user;
+        if (user?.email && session?.access_token) {
             activeAuthSession = {
                 email: user.email.toLowerCase(),
                 userId: user.id,
@@ -551,9 +301,10 @@ export async function getAuthSession() {
             return activeAuthSession;
         }
     } catch {
-        // Sin sesión activa
+        // Sin sesión persistida de Supabase.
     }
 
+    writeStorageItem(SESSION_KEY, null);
     return null;
 }
 
@@ -561,7 +312,7 @@ function getActiveStorageKey() {
     if (activeAuthSession?.email) {
         return getUserStorageKey(activeAuthSession.email);
     }
-    return LEGACY_STORAGE_KEY;
+    return `${LEGACY_STORAGE_KEY}_guest`;
 }
 
 function readLocalStorage(storageKeyOverride = null) {
@@ -601,7 +352,7 @@ function writeLocalStorage(state, storageKeyOverride = null) {
     }
 }
 
-export async function registerBasicAccount({ nombre, correo, password }) {
+export async function registerBasicAccount({ nombre, correo, password, perfil = {} }) {
     const cleanName = String(nombre || '').trim();
     const email = String(correo || '').trim().toLowerCase();
     if (!cleanName) {
@@ -614,71 +365,38 @@ export async function registerBasicAccount({ nombre, correo, password }) {
         throw new Error('La contraseña debe tener al menos 6 caracteres.');
     }
 
-    const registry = readUsersRegistry();
-    if (registry[email]) {
-        throw new Error('Ya existe una cuenta registrada con ese correo. Inicia sesión.');
-    }
-
     const initialProfile = {
         ...createDefaultProfile(),
+        ...perfil,
         nombre: cleanName,
         correo: email,
         onboarding_completed: false,
-        onboarding_step: 1,
+        onboarding_step: 2,
         onboarding_skipped: false,
     };
 
-    let supabaseUserId = null;
-    try {
-        const { data, error } = await supabase.auth.signUp({
-            email,
-            password,
-            options: {
-                data: {
-                    nombre: cleanName,
-                    organizator_profile: initialProfile,
-                },
-            },
-        });
-        if (error) {
-            const msg = String(error.message || '').toLowerCase();
-            if (msg.includes('already registered') || msg.includes('already exists')) {
-                throw new Error('Ese correo ya está registrado. Inicia sesión con tu contraseña.');
-            }
-        } else if (data?.user?.id) {
-            supabaseUserId = data.user.id;
-            if (data.session) {
-                try {
-                    await supabase.from('perfiles').upsert({
-                        id: data.user.id,
-                        nombre: cleanName,
-                        objetivo_calorico_diario: Number(initialProfile.objetivo_calorico_diario || 0),
-                        aviso_entreno_minutos: parseInt(initialProfile.aviso_entreno_minutos || 30, 10),
-                    });
-                } catch {
-                    // Ignorar si la tabla perfiles no permite upsert aún
-                }
-            }
-        }
-    } catch (err) {
-        if (err.message && err.message.includes('ya está registrado')) {
-            throw err;
-        }
-    }
-
-    registry[email] = {
+    const { data, error } = await supabase.auth.signUp({
         email,
-        password: String(password),
-        userId: supabaseUserId,
-        createdAt: new Date().toISOString(),
-        profile: initialProfile,
-    };
-    writeUsersRegistry(registry);
+        password,
+        options: { data: { nombre: cleanName, organizator_profile: initialProfile } },
+    });
+    if (error) throw new Error(error.message);
+    if (!data?.user?.id) throw new Error('Supabase no devolvió una cuenta de usuario.');
+    if (!data.session) throw new Error('Cuenta creada. Confirma tu correo y después inicia sesión para guardar tus datos.');
+    const supabaseUserId = data.user.id;
+    const { error: profileError } = await supabase.from('perfiles').upsert({
+        id: supabaseUserId,
+        nombre: cleanName,
+        objetivo_calorico_diario: 0,
+        aviso_entreno_minutos: 30,
+        datos_perfil: initialProfile,
+    });
+    if (profileError) throw new Error(`No se pudo guardar el perfil en la base de datos: ${profileError.message}`);
 
     activeAuthSession = {
         email,
         userId: supabaseUserId,
-        mode: supabaseUserId ? 'hybrid' : 'local',
+        mode: 'supabase',
         loggedAt: new Date().toISOString(),
     };
     writeStorageItem(SESSION_KEY, JSON.stringify(activeAuthSession));
@@ -728,11 +446,6 @@ export async function registerWithOnboarding(profileData, password) {
         throw new Error('La contraseña debe tener al menos 6 caracteres.');
     }
 
-    const registry = readUsersRegistry();
-    if (registry[email]) {
-        throw new Error('Ya existe una cuenta registrada con ese correo. Inicia sesión.');
-    }
-
     // Calcular objetivos nutricionales automáticamente si aplica
     const calc = calculateNutritionTargets(profileData);
     const fullProfile = {
@@ -741,71 +454,41 @@ export async function registerWithOnboarding(profileData, password) {
         correo: email,
         objetivo_calorico_diario: Number(profileData.objetivo_calorico_diario) > 0
             ? Number(profileData.objetivo_calorico_diario)
-            : calc.targetKcal,
+            : Number(calc.targetKcal) || 0,
         objetivo_proteina_g: Number(profileData.objetivo_proteina_g) > 0
             ? Number(profileData.objetivo_proteina_g)
-            : calc.proteinG,
+            : Number(calc.proteinG) || 0,
         objetivo_carbohidratos_g: Number(profileData.objetivo_carbohidratos_g) > 0
             ? Number(profileData.objetivo_carbohidratos_g)
-            : calc.carbsG,
+            : Number(calc.carbsG) || 0,
         objetivo_grasas_g: Number(profileData.objetivo_grasas_g) > 0
             ? Number(profileData.objetivo_grasas_g)
-            : calc.fatsG,
+            : Number(calc.fatsG) || 0,
         onboarding_completed: true,
     };
 
-    let supabaseUserId = null;
-    try {
-        const { data, error } = await supabase.auth.signUp({
-            email,
-            password,
-            options: {
-                data: {
-                    nombre: fullProfile.nombre,
-                    organizator_profile: fullProfile,
-                },
-            },
-        });
-        if (error) {
-            const msg = String(error.message || '').toLowerCase();
-            if (msg.includes('already registered') || msg.includes('already exists')) {
-                throw new Error('Ese correo ya está registrado. Inicia sesión con tu contraseña.');
-            }
-        } else if (data?.user?.id) {
-            supabaseUserId = data.user.id;
-            if (data.session) {
-                try {
-                    await supabase.from('perfiles').upsert({
-                        id: data.user.id,
-                        nombre: fullProfile.nombre,
-                        objetivo_calorico_diario: Number(fullProfile.objetivo_calorico_diario || 0),
-                        aviso_entreno_minutos: parseInt(fullProfile.aviso_entreno_minutos || 30, 10),
-                    });
-                } catch {
-                    // Ignorar si la tabla perfiles no permite upsert aún
-                }
-            }
-        }
-    } catch (err) {
-        if (err.message && err.message.includes('ya está registrado')) {
-            throw err;
-        }
-        // Si falla la red, garantizamos registro local completo
-    }
-
-    registry[email] = {
+    const { data, error } = await supabase.auth.signUp({
         email,
-        password: String(password),
-        userId: supabaseUserId,
-        createdAt: new Date().toISOString(),
-        profile: fullProfile,
-    };
-    writeUsersRegistry(registry);
+        password,
+        options: { data: { nombre: fullProfile.nombre, organizator_profile: fullProfile } },
+    });
+    if (error) throw new Error(error.message);
+    if (!data?.user?.id) throw new Error('Supabase no devolvió una cuenta de usuario.');
+    if (!data.session) throw new Error('Cuenta creada. Confirma tu correo y después inicia sesión para guardar tus datos.');
+    const supabaseUserId = data.user.id;
+    const { error: profileError } = await supabase.from('perfiles').upsert({
+        id: supabaseUserId,
+        nombre: fullProfile.nombre,
+        objetivo_calorico_diario: Number(fullProfile.objetivo_calorico_diario || 0),
+        aviso_entreno_minutos: parseInt(fullProfile.aviso_entreno_minutos || 30, 10),
+        datos_perfil: fullProfile,
+    });
+    if (profileError) throw new Error(`No se pudo guardar el perfil en la base de datos: ${profileError.message}`);
 
     activeAuthSession = {
         email,
         userId: supabaseUserId,
-        mode: supabaseUserId ? 'hybrid' : 'local',
+        mode: 'supabase',
         loggedAt: new Date().toISOString(),
     };
     writeStorageItem(SESSION_KEY, JSON.stringify(activeAuthSession));
@@ -825,64 +508,26 @@ export async function loginWithCredentials(emailInput, password) {
         throw new Error('Introduce tu correo y contraseña.');
     }
 
-    const registry = readUsersRegistry();
-    const localRecord = registry[email];
-
-    let supaUser = null;
-    let supaError = null;
-    try {
-        const { data, error } = await supabase.auth.signInWithPassword({
-            email,
-            password,
-        });
-        if (!error && data?.user) {
-            supaUser = data.user;
-        } else {
-            supaError = error;
-        }
-    } catch (e) {
-        supaError = e;
-    }
-
-    if (!supaUser) {
-        if (!localRecord || localRecord.password !== String(password)) {
-            throw new Error(
-                supaError?.message?.toLowerCase().includes('invalid login')
-                    ? 'Correo o contraseña incorrectos.'
-                    : localRecord
-                        ? 'Contraseña incorrecta.'
-                        : 'No existe ninguna cuenta con ese correo. Pulsa en "Registrarse".'
-            );
-        }
-    }
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw new Error(error.message);
+    const supaUser = data?.user;
+    if (!supaUser) throw new Error('Supabase no devolvió la sesión del usuario.');
 
     const metaProfile = supaUser?.user_metadata?.organizator_profile || {};
     const existingStore = readLocalStorage(getUserStorageKey(email));
 
     const mergedProfile = {
         ...createDefaultProfile(),
-        ...(localRecord?.profile || {}),
         ...(existingStore?.profile || {}),
         ...metaProfile,
         correo: email,
         onboarding_completed: true,
     };
 
-    if (!localRecord) {
-        registry[email] = {
-            email,
-            password: String(password),
-            userId: supaUser?.id || null,
-            createdAt: new Date().toISOString(),
-            profile: mergedProfile,
-        };
-        writeUsersRegistry(registry);
-    }
-
     activeAuthSession = {
         email,
-        userId: supaUser?.id || localRecord?.userId || null,
-        mode: supaUser ? 'supabase' : 'local',
+        userId: supaUser.id,
+        mode: 'supabase',
         loggedAt: new Date().toISOString(),
     };
     writeStorageItem(SESSION_KEY, JSON.stringify(activeAuthSession));
@@ -938,66 +583,67 @@ export async function getStoreState(forceRemote = false) {
 }
 
 export async function syncFromSupabase() {
-    try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return memoryState;
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return memoryState;
 
-        const [
-            { data: perfil },
-            { data: jornadas },
-            { data: transacciones },
-            { data: entrenos },
-            { data: registros },
-        ] = await Promise.all([
-            supabase.from('perfiles').select('*').eq('id', user.id).single(),
-            supabase.from('jornadas_trabajo').select('*').eq('user_id', user.id).order('hora_inicio', { ascending: false }),
-            supabase.from('transacciones_economicas').select('*').eq('user_id', user.id).order('fecha', { ascending: false }),
-            supabase.from('entrenamientos').select('*').eq('user_id', user.id).order('fecha', { ascending: false }),
-            supabase.from('registros_diarios').select('id, fecha, ingestas(*)').eq('user_id', user.id).order('fecha', { ascending: false }),
-        ]);
-
-        const next = { ...memoryState };
-        const metaProfile = user.user_metadata?.organizator_profile || {};
-
-        next.profile = {
-            ...next.profile,
-            ...metaProfile,
+    const results = await Promise.all([
+        supabase.from('perfiles').select('*').eq('id', user.id).maybeSingle(),
+        supabase.from('jornadas_trabajo').select('*').eq('user_id', user.id).order('hora_inicio', { ascending: false }),
+        supabase.from('transacciones_economicas').select('*').eq('user_id', user.id).order('fecha', { ascending: false }),
+        supabase.from('entrenamientos').select('*').eq('user_id', user.id).order('fecha', { ascending: false }),
+        supabase.from('registros_diarios').select('id, fecha, ingestas(*)').eq('user_id', user.id).order('fecha', { ascending: false }),
+        supabase.from('citas').select('*').eq('user_id', user.id).order('fecha', { ascending: true }),
+        supabase.from('alimentos').select('*').eq('user_id', user.id).order('created_at', { ascending: false }),
+        supabase.from('ejercicios_usuario').select('*').eq('user_id', user.id).order('nombre', { ascending: true }),
+        supabase.from('rutinas').select('*').eq('user_id', user.id).order('created_at', { ascending: false }),
+    ]);
+    const failed = results.find((result) => result.error);
+    if (failed?.error) throw new Error(`No se pudieron cargar los datos de Supabase: ${failed.error.message}`);
+    const [profileResult, workResult, txResult, workoutResult, mealResult, appointmentResult, foodResult, exerciseResult, routineResult] = results;
+    let perfil = profileResult.data;
+    // Accounts created while email confirmation was required may not have had
+    // a session during sign-up, so their profile row could not be inserted.
+    // Rebuild it from auth metadata on the first authenticated sync.
+    if (!perfil) {
+        const recoveredProfile = {
+            ...createDefaultProfile(),
+            ...(user.user_metadata?.organizator_profile || {}),
+            ...(memoryState?.profile || {}),
+            correo: user.email || memoryState?.profile?.correo || '',
         };
-
-        if (perfil) {
-            next.profile = {
-                ...next.profile,
-                nombre: perfil.nombre || next.profile.nombre,
-                objetivo_calorico_diario: Number(perfil.objetivo_calorico_diario ?? next.profile.objetivo_calorico_diario),
-                aviso_entreno_minutos: Number(perfil.aviso_entreno_minutos ?? next.profile.aviso_entreno_minutos),
-            };
-        }
-
-        if (Array.isArray(jornadas) && jornadas.length > 0) {
-            next.workSessions = jornadas;
-        }
-        if (Array.isArray(transacciones) && transacciones.length > 0) {
-            next.transactions = transacciones;
-        }
-        if (Array.isArray(entrenos) && entrenos.length > 0) {
-            next.workouts = entrenos;
-        }
-        if (Array.isArray(registros) && registros.length > 0) {
-            const flatMeals = [];
-            registros.forEach((reg) => {
-                (reg.ingestas || []).forEach((ing) => {
-                    flatMeals.push({ ...ing, fecha: reg.fecha });
-                });
-            });
-            if (flatMeals.length > 0) next.meals = flatMeals;
-        }
-
-        memoryState = next;
-        writeLocalStorage(memoryState);
-        notifyListeners();
-    } catch (e) {
-        // Mantiene estado local si falla la red
+        const { data: insertedProfile, error: insertError } = await supabase
+            .from('perfiles')
+            .upsert({
+                id: user.id,
+                nombre: recoveredProfile.nombre || '',
+                objetivo_calorico_diario: Number(recoveredProfile.objetivo_calorico_diario || 0),
+                aviso_entreno_minutos: parseInt(recoveredProfile.aviso_entreno_minutos || 30, 10),
+                datos_perfil: recoveredProfile,
+            })
+            .select('*')
+            .single();
+        if (insertError) throw new Error(`No se pudo guardar el perfil recuperado en Supabase: ${insertError.message}`);
+        perfil = insertedProfile;
     }
+    const next = { ...memoryState };
+    next.profile = {
+        ...createDefaultProfile(),
+        ...(user.user_metadata?.organizator_profile || {}),
+        ...(perfil?.datos_perfil || {}),
+        ...(perfil || {}),
+        correo: user.email || memoryState.profile.correo,
+    };
+    next.workSessions = (workResult.data || []).map((row) => ({ ...(row.datos || {}), ...row }));
+    next.transactions = txResult.data || [];
+    next.workouts = workoutResult.data || [];
+    next.appointments = appointmentResult.data || [];
+    next.customFoods = foodResult.data || [];
+    next.exercises = exerciseResult.data || [];
+    next.routines = routineResult.data || [];
+    next.meals = (mealResult.data || []).flatMap((reg) => (reg.ingestas || []).map((ing) => ({ ...ing, fecha: reg.fecha })));
+    memoryState = next;
+    writeLocalStorage(memoryState);
+    notifyListeners();
     return memoryState;
 }
 
@@ -1010,85 +656,75 @@ async function getCurrentUserId() {
     }
 }
 
+async function requireCurrentUserId() {
+    const userId = await getCurrentUserId();
+    if (!userId) throw new Error('Inicia sesión con Supabase para guardar estos datos.');
+    return userId;
+}
+
 export async function updateProfileAndGoals(updates) {
     await getStoreState();
     const updatedProfile = {
         ...memoryState.profile,
         ...updates,
     };
+    const userId = await getCurrentUserId();
+    if (!userId) throw new Error('Inicia sesión con Supabase para guardar tu perfil en la base de datos.');
+    const { error: authError } = await supabase.auth.updateUser({
+        data: { nombre: updatedProfile.nombre, organizator_profile: updatedProfile },
+    });
+    if (authError) throw new Error(`No se pudo actualizar el perfil: ${authError.message}`);
+    const { error: profileError } = await supabase.from('perfiles').upsert({
+        id: userId,
+        nombre: updatedProfile.nombre || '',
+        objetivo_calorico_diario: Number(updatedProfile.objetivo_calorico_diario || 0),
+        aviso_entreno_minutos: parseInt(updatedProfile.aviso_entreno_minutos || 30, 10),
+        datos_perfil: updatedProfile,
+        updated_at: new Date().toISOString(),
+    });
+    if (profileError) throw new Error(`No se pudo guardar el perfil en la base de datos: ${profileError.message}`);
     memoryState = {
         ...memoryState,
         profile: updatedProfile,
     };
     writeLocalStorage(memoryState);
 
-    if (activeAuthSession?.email) {
-        const registry = readUsersRegistry();
-        if (registry[activeAuthSession.email]) {
-            registry[activeAuthSession.email].profile = updatedProfile;
-            writeUsersRegistry(registry);
-        }
-    }
+
 
     notifyListeners();
 
-    const userId = await getCurrentUserId();
-    if (userId) {
-        try {
-            await supabase.auth.updateUser({
-                data: {
-                    nombre: updatedProfile.nombre,
-                    organizator_profile: updatedProfile,
-                },
-            });
-            await supabase.from('perfiles').upsert({
-                id: userId,
-                nombre: updatedProfile.nombre,
-                objetivo_calorico_diario: Number(updatedProfile.objetivo_calorico_diario || 0),
-                aviso_entreno_minutos: parseInt(updatedProfile.aviso_entreno_minutos || 30, 10),
-            });
-        } catch {
-            // Persistencia local garantizada
-        }
-    }
     return memoryState.profile;
 }
 
 export async function addCustomFood(food) {
     await getStoreState();
+    const nutritionFields = ['kcal_100g', 'proteina_100g', 'carbohidratos_100g', 'grasas_100g'];
+    if (!String(food.nombre || '').trim() || nutritionFields.some((field) => food[field] == null || !Number.isFinite(Number(food[field])) || Number(food[field]) < 0)) {
+        throw new Error('El alimento debe tener nombre y valores numéricos no negativos para calorías, proteína, carbohidratos y grasas por 100 g.');
+    }
     const cleanFood = {
         id: `food-${Date.now()}`,
         nombre: String(food.nombre || '').trim(),
         categoria: String(food.categoria || 'Personalizado').trim(),
-        kcal_100g: Number(food.kcal_100g) || 0,
-        proteina_100g: Number(food.proteina_100g) || 0,
-        carbohidratos_100g: Number(food.carbohidratos_100g) || 0,
-        grasas_100g: Number(food.grasas_100g) || 0,
+        kcal_100g: Number(food.kcal_100g),
+        proteina_100g: Number(food.proteina_100g),
+        carbohidratos_100g: Number(food.carbohidratos_100g),
+        grasas_100g: Number(food.grasas_100g),
         custom: true,
     };
 
-    try {
-        const userId = await getCurrentUserId();
-        if (userId) {
-            const { data } = await supabase
-                .from('alimentos')
-                .insert([
-                    {
-                        nombre: cleanFood.nombre,
-                        categoria: cleanFood.categoria,
-                        kcal_100g: cleanFood.kcal_100g,
-                        proteina_100g: cleanFood.proteina_100g,
-                        carbohidratos_100g: cleanFood.carbohidratos_100g,
-                        grasas_100g: cleanFood.grasas_100g,
-                    },
-                ])
-                .select()
-                .single();
-            if (data?.id) cleanFood.id = data.id;
-        }
-    } catch (e) {
-        // Guardar localmente aunque no haya red o tabla con RLS
-    }
+    const userId = await requireCurrentUserId();
+    const { data, error } = await supabase.from('alimentos').insert([{
+        user_id: userId,
+        nombre: cleanFood.nombre,
+        categoria: cleanFood.categoria,
+        kcal_100g: cleanFood.kcal_100g,
+        proteina_100g: cleanFood.proteina_100g,
+        carbohidratos_100g: cleanFood.carbohidratos_100g,
+        grasas_100g: cleanFood.grasas_100g,
+    }]).select().single();
+    if (error) throw new Error(`No se pudo guardar el alimento en la base de datos: ${error.message}`);
+    if (data) Object.assign(cleanFood, data, { custom: true });
 
     memoryState = {
         ...memoryState,
@@ -1099,10 +735,48 @@ export async function addCustomFood(food) {
     return cleanFood;
 }
 
+export async function addUserExercise(exercise) {
+    await getStoreState();
+    const userId = await requireCurrentUserId();
+    const row = {
+        user_id: userId,
+        nombre: String(exercise.nombre || '').trim(),
+        grupo_muscular: String(exercise.grupo_muscular ?? '').trim(),
+        descanso_segundos: Number(exercise.descanso_segundos) || 90,
+    };
+    if (!row.nombre) throw new Error('Escribe el nombre del ejercicio.');
+    const { data, error } = await supabase.from('ejercicios_usuario').insert([row]).select().single();
+    if (error) throw new Error(`No se pudo guardar el ejercicio: ${error.message}`);
+    memoryState = { ...memoryState, exercises: [data, ...(memoryState.exercises || [])] };
+    writeLocalStorage(memoryState);
+    notifyListeners();
+    return data;
+}
+
+export async function addWorkoutRoutine(routine) {
+    await getStoreState();
+    const userId = await requireCurrentUserId();
+    const row = {
+        user_id: userId,
+        nombre: String(routine.nombre || '').trim(),
+        dias: Array.isArray(routine.dias) ? routine.dias : [],
+        ejercicios: Array.isArray(routine.ejercicios) ? routine.ejercicios : [],
+        instrucciones: String(routine.instrucciones || '').trim(),
+    };
+    if (!row.nombre) throw new Error('Escribe el nombre de la rutina.');
+    if (!row.ejercicios.length) throw new Error('Añade al menos un ejercicio antes de guardar la rutina.');
+    const { data, error } = await supabase.from('rutinas').insert([row]).select().single();
+    if (error) throw new Error(`No se pudo guardar la rutina: ${error.message}`);
+    memoryState = { ...memoryState, routines: [data, ...(memoryState.routines || [])] };
+    writeLocalStorage(memoryState);
+    notifyListeners();
+    return data;
+}
+
 export async function addAppointment(appt) {
     await getStoreState();
     const newItem = {
-        id: `apt-${Date.now()}`,
+        id: null,
         titulo: String(appt.titulo || '').trim(),
         fecha: appt.fecha || getTodayStr(),
         hora: appt.hora || '10:00',
@@ -1110,6 +784,12 @@ export async function addAppointment(appt) {
         estado: appt.estado || 'pendiente',
         nota: String(appt.nota || '').trim(),
     };
+
+    const userId = await requireCurrentUserId();
+    const { id: _localId, ...appointmentData } = newItem;
+    const { data, error } = await supabase.from('citas').insert([{ user_id: userId, ...appointmentData }]).select().single();
+    if (error) throw new Error(`No se pudo guardar la cita en la base de datos: ${error.message}`);
+    Object.assign(newItem, data);
 
     memoryState = {
         ...memoryState,
@@ -1122,6 +802,8 @@ export async function addAppointment(appt) {
 
 export async function updateAppointmentStatus(id, estado) {
     await getStoreState();
+    const { error } = await supabase.from('citas').update({ estado }).eq('id', id);
+    if (error) throw new Error(`No se pudo actualizar la cita: ${error.message}`);
     memoryState = {
         ...memoryState,
         appointments: (memoryState.appointments || []).map((a) =>
@@ -1134,6 +816,8 @@ export async function updateAppointmentStatus(id, estado) {
 
 export async function deleteAppointment(id) {
     await getStoreState();
+    const { error } = await supabase.from('citas').delete().eq('id', id);
+    if (error) throw new Error(`No se pudo eliminar la cita: ${error.message}`);
     memoryState = {
         ...memoryState,
         appointments: (memoryState.appointments || []).filter((a) => a.id !== id),
@@ -1144,32 +828,18 @@ export async function deleteAppointment(id) {
 
 export async function addWorkSession(session) {
     const prevState = await getStoreState();
-    const newItem = {
-        id: `wk-${Date.now()}`,
-        ...session,
-    };
-
-    try {
-        const userId = await getCurrentUserId();
-        if (userId) {
-            const { data } = await supabase
-                .from('jornadas_trabajo')
-                .insert([
-                    {
-                        user_id: userId,
-                        hora_inicio: session.hora_inicio,
-                        hora_fin: session.hora_fin,
-                        precio_hora: session.precio_hora,
-                        ingreso_generado: session.ingreso_generado,
-                    },
-                ])
-                .select()
-                .single();
-            if (data) newItem.id = data.id;
-        }
-    } catch (e) {
-        // Persistencia local garantizada
-    }
+    const userId = await requireCurrentUserId();
+    const { data, error } = await supabase.from('jornadas_trabajo').insert([{
+        user_id: userId,
+        fecha: session.fecha,
+        hora_inicio: session.hora_inicio,
+        hora_fin: session.hora_fin,
+        precio_hora: session.precio_hora,
+        ingreso_generado: session.ingreso_generado,
+        datos: session,
+    }]).select().single();
+    if (error) throw new Error(`No se pudo guardar la jornada en la base de datos: ${error.message}`);
+    const newItem = { ...(data.datos || {}), ...data };
 
     const nextState = {
         ...memoryState,
@@ -1184,10 +854,8 @@ export async function addWorkSession(session) {
 
 export async function deleteWorkSession(id) {
     await getStoreState();
-    const userId = await getCurrentUserId();
-    if (userId && !String(id).startsWith('wk-')) {
-        await supabase.from('jornadas_trabajo').delete().eq('id', id);
-    }
+    const { error } = await supabase.from('jornadas_trabajo').delete().eq('id', id);
+    if (error) throw new Error(`No se pudo eliminar la jornada: ${error.message}`);
     memoryState = {
         ...memoryState,
         workSessions: memoryState.workSessions.filter((w) => w.id !== id),
@@ -1198,24 +866,10 @@ export async function deleteWorkSession(id) {
 
 export async function addTransaction(tx) {
     const prevState = await getStoreState();
-    const newItem = {
-        id: `tx-${Date.now()}`,
-        ...tx,
-    };
-
-    try {
-        const userId = await getCurrentUserId();
-        if (userId) {
-            const { data } = await supabase
-                .from('transacciones_economicas')
-                .insert([{ user_id: userId, ...tx }])
-                .select()
-                .single();
-            if (data) newItem.id = data.id;
-        }
-    } catch (e) {
-        // Persistencia local garantizada
-    }
+    const userId = await requireCurrentUserId();
+    const { data, error } = await supabase.from('transacciones_economicas').insert([{ user_id: userId, ...tx }]).select().single();
+    if (error) throw new Error(`No se pudo guardar el movimiento en la base de datos: ${error.message}`);
+    const newItem = data;
 
     const nextState = {
         ...memoryState,
@@ -1230,10 +884,8 @@ export async function addTransaction(tx) {
 
 export async function deleteTransaction(id) {
     await getStoreState();
-    const userId = await getCurrentUserId();
-    if (userId && !String(id).startsWith('tx-')) {
-        await supabase.from('transacciones_economicas').delete().eq('id', id);
-    }
+    const { error } = await supabase.from('transacciones_economicas').delete().eq('id', id);
+    if (error) throw new Error(`No se pudo eliminar el movimiento: ${error.message}`);
     memoryState = {
         ...memoryState,
         transactions: memoryState.transactions.filter((t) => t.id !== id),
@@ -1246,51 +898,27 @@ export async function addMealRecord(meal) {
     const prevState = await getStoreState();
     const fecha = meal.fecha || getTodayStr();
     const newItem = {
-        id: `meal-${Date.now()}`,
+        id: null,
         fecha,
         hora: meal.hora,
         nombre_personalizado: meal.nombre_personalizado,
         alimentos: meal.alimentos,
     };
 
-    try {
-        const userId = await getCurrentUserId();
-        if (userId) {
-            let { data: regDiario } = await supabase
-                .from('registros_diarios')
-                .select('id')
-                .eq('user_id', userId)
-                .eq('fecha', fecha)
-                .single();
-
-            if (!regDiario) {
-                const { data: nuevoReg } = await supabase
-                    .from('registros_diarios')
-                    .insert([{ user_id: userId, fecha }])
-                    .select('id')
-                    .single();
-                regDiario = nuevoReg;
-            }
-
-            if (regDiario?.id) {
-                const { data: inserted } = await supabase
-                    .from('ingestas')
-                    .insert([
-                        {
-                            registro_diario_id: regDiario.id,
-                            hora: meal.hora,
-                            nombre_personalizado: meal.nombre_personalizado,
-                            alimentos: meal.alimentos,
-                        },
-                    ])
-                    .select()
-                    .single();
-                if (inserted) newItem.id = inserted.id;
-            }
-        }
-    } catch (e) {
-        // Persistencia local garantizada
-    }
+    const userId = await requireCurrentUserId();
+    const { data: regDiario, error: dailyError } = await supabase.from('registros_diarios')
+        .upsert([{ user_id: userId, fecha }], { onConflict: 'user_id,fecha' })
+        .select('id')
+        .single();
+    if (dailyError) throw new Error(`No se pudo guardar el registro diario: ${dailyError.message}`);
+    const { data: inserted, error } = await supabase.from('ingestas').insert([{
+        registro_diario_id: regDiario.id,
+        hora: meal.hora,
+        nombre_personalizado: meal.nombre_personalizado,
+        alimentos: meal.alimentos,
+    }]).select().single();
+    if (error) throw new Error(`No se pudo guardar la comida en la base de datos: ${error.message}`);
+    Object.assign(newItem, inserted, { fecha });
 
     const nextState = {
         ...memoryState,
@@ -1305,10 +933,8 @@ export async function addMealRecord(meal) {
 
 export async function deleteMealRecord(id) {
     await getStoreState();
-    const userId = await getCurrentUserId();
-    if (userId && !String(id).startsWith('meal-')) {
-        await supabase.from('ingestas').delete().eq('id', id);
-    }
+    const { error } = await supabase.from('ingestas').delete().eq('id', id);
+    if (error) throw new Error(`No se pudo eliminar la comida: ${error.message}`);
     memoryState = {
         ...memoryState,
         meals: memoryState.meals.filter((m) => m.id !== id),
@@ -1319,44 +945,28 @@ export async function deleteMealRecord(id) {
 
 export async function addWorkoutRecord(workout, seriesList = [], exercisesDetail = []) {
     const prevState = await getStoreState();
-    const newItem = {
-        id: `wko-${Date.now()}`,
-        ...workout,
+    const userId = await requireCurrentUserId();
+    const { data: insertedWorkout, error: workoutError } = await supabase.from('entrenamientos').insert([{
+        user_id: userId,
+        fecha: workout.fecha,
+        hora_inicio: workout.hora_inicio,
+        duracion_minutos: workout.duracion_minutos,
+        gasto_calorico: workout.gasto_calorico,
+        tipo_entrenamiento: workout.tipo_entrenamiento,
+        tonelaje: workout.tonelaje || 0,
+        series_totales: workout.series_totales || 0,
         ejercicios_detalle: exercisesDetail,
-    };
-
-    try {
-        const userId = await getCurrentUserId();
-        if (userId) {
-            const { data: insertedWorkout } = await supabase
-                .from('entrenamientos')
-                .insert([
-                    {
-                        user_id: userId,
-                        fecha: workout.fecha,
-                        hora_inicio: workout.hora_inicio,
-                        duracion_minutos: workout.duracion_minutos,
-                        gasto_calorico: workout.gasto_calorico,
-                        tipo_entrenamiento: workout.tipo_entrenamiento,
-                    },
-                ])
-                .select()
-                .single();
-
-            if (insertedWorkout) {
-                newItem.id = insertedWorkout.id;
-                if (seriesList.length > 0) {
-                    const payload = seriesList.map((s) => ({
-                        ...s,
-                        entrenamiento_id: insertedWorkout.id,
-                    }));
-                    await supabase.from('series_entrenamiento').insert(payload);
-                }
-            }
+    }]).select().single();
+    if (workoutError) throw new Error(`No se pudo guardar el entrenamiento en la base de datos: ${workoutError.message}`);
+    if (seriesList.length > 0) {
+        const payload = seriesList.map((series) => ({ ...series, entrenamiento_id: insertedWorkout.id }));
+        const { error: seriesError } = await supabase.from('series_entrenamiento').insert(payload);
+        if (seriesError) {
+            await supabase.from('entrenamientos').delete().eq('id', insertedWorkout.id);
+            throw new Error(`No se pudieron guardar las series: ${seriesError.message}`);
         }
-    } catch (e) {
-        // Persistencia local garantizada
     }
+    const newItem = { ...insertedWorkout, ejercicios_detalle: exercisesDetail };
 
     const nextState = {
         ...memoryState,
@@ -1508,13 +1118,17 @@ export function computePeriodMetrics(state, period = 'diario') {
 
     // Entrenamiento
     let caloriesBurned = 0;
+    let calorieRecordsCount = 0;
     let totalMinutes = 0;
     let totalTonnage = 0;
     let totalSets = 0;
     const muscleCounts = {};
 
     filteredWorkouts.forEach((w) => {
-        caloriesBurned += Number(w.gasto_calorico) || 0;
+        if (w.gasto_calorico != null) {
+            caloriesBurned += Number(w.gasto_calorico) || 0;
+            calorieRecordsCount += 1;
+        }
         totalMinutes += Number(w.duracion_minutos) || 0;
         totalTonnage += Number(w.tonelaje) || 0;
         totalSets += Number(w.series_totales) || 0;
@@ -1570,7 +1184,8 @@ export function computePeriodMetrics(state, period = 'diario') {
         },
         training: {
             sessionsCount: filteredWorkouts.length,
-            caloriesBurned: Math.round(caloriesBurned),
+            caloriesBurned: calorieRecordsCount > 0 ? Math.round(caloriesBurned) : null,
+            calorieRecordsCount,
             totalMinutes,
             totalTonnage: Math.round(totalTonnage),
             avgTonnage: filteredWorkouts.length > 0 ? Math.round(totalTonnage / filteredWorkouts.length) : 0,
@@ -1594,7 +1209,7 @@ export function evaluateGoalsAndAdvice(state) {
 
     // 1. Objetivo calórico diario
     if (Number(p.objetivo_calorico_diario) > 0) {
-        const target = Number(p.objetivo_calorico_diario) + todayMetrics.training.caloriesBurned;
+        const target = Number(p.objetivo_calorico_diario) + (todayMetrics.training.caloriesBurned || 0);
         const current = todayMetrics.health.caloriesIn;
         const pct = Math.round((current / target) * 100);
 
@@ -1760,7 +1375,7 @@ export function generateCategoryAnalysis(state, period = 'semanal', category = '
                 title: m.training.sessionsCount > 0 ? 'Lectura de carga y estímulo' : 'Sin sesiones registradas aún',
                 message: m.training.sessionsCount > 0
                     ? `${greet}acumulas ${m.training.sessionsCount} sesiones (${m.training.totalMinutes} min totales) con un volumen medio de ${m.training.avgTonnage.toLocaleString()} kg por entreno.${topMuscle ? ` Tu grupo más estimulado es ${topMuscle[0]} (${topMuscle[1]} series).` : ''}`
-                    : `${greet}no hay entrenamientos en este periodo (${m.label.toLowerCase()}). Una sesión de 45 min de básicos es suficiente para activar la semana sin fatiga excesiva.`,
+                    : `${greet}no hay entrenamientos registrados en este periodo (${m.label.toLowerCase()}); no puedo analizar tu carga de entrenamiento.`,
             },
             {
                 id: 'tr-coach-2',
@@ -1768,8 +1383,8 @@ export function generateCategoryAnalysis(state, period = 'semanal', category = '
                 tone: 'tip',
                 title: 'Progresión y recuperación',
                 message: m.training.totalSets > 0
-                    ? `Has completado ${m.training.totalSets} series efectivas y quemado ${m.training.caloriesBurned} kcal. Si sientes pesadez en las articulaciones, prioriza 1,8–2 g de proteína/kg y deja 48h entre grupos grandes.`
-                    : `Empieza con 3 ejercicios multiarticulares (sentadilla, press o remo) y anota cada peso para medir tu progresión real sesión a sesión.`,
+                    ? `Has registrado ${m.training.totalSets} series efectivas${m.training.caloriesBurned != null ? ` y ${m.training.caloriesBurned} kcal registradas` : '; la app no mide las calorías quemadas'}.`
+                    : 'No hay series de entrenamiento registradas en este periodo. Añade una sesión para ver tu progresión.',
             },
             {
                 id: 'tr-asst-1',
@@ -1777,8 +1392,8 @@ export function generateCategoryAnalysis(state, period = 'semanal', category = '
                 tone: 'tip',
                 title: 'Encaje horario con tu jornada',
                 message: m.work.hours > 0
-                    ? `Tus sesiones promedian ${m.training.sessionsCount > 0 ? Math.round(m.training.totalMinutes / m.training.sessionsCount) : 55} min. En días de jornada partida (${m.work.splitShiftCount} registradas), entrenar al terminar el segundo bloque libera estrés acumulado sin restar horas productivas.`
-                    : `Recuerda que tienes activado el aviso previo de ${p.aviso_entreno_minutos || 30} min en tu perfil para preparar tu mochila y comida pre-entreno.`,
+                    ? `Has registrado ${m.work.hours} horas de trabajo en este periodo y ${m.training.sessionsCount} entrenamientos. Elige un horario según tu agenda y preferencias; no hay datos suficientes para recomendar una hora óptima.`
+                    : 'No hay horas de trabajo registradas en este periodo.',
             },
         ];
 
@@ -1789,14 +1404,14 @@ export function generateCategoryAnalysis(state, period = 'semanal', category = '
                 { label: 'Sesiones', value: `${m.training.sessionsCount}`, color: '#FB7185' },
                 { label: 'Tonelaje', value: `${m.training.totalTonnage.toLocaleString()} kg`, color: '#FAFAFA' },
                 { label: 'Media / sesión', value: `${m.training.avgTonnage.toLocaleString()} kg`, color: '#38BDF8' },
-                { label: 'Gasto', value: `${m.training.caloriesBurned} kcal`, color: '#F59E0B' },
+                { label: 'Calorías', value: m.training.caloriesBurned == null ? 'Sin medir' : `${m.training.caloriesBurned} kcal`, color: '#F59E0B' },
             ],
             cards,
         };
     }
 
     if (category === 'diet') {
-        const targetPerDay = Number(p.objetivo_calorico_diario) || 2400;
+        const targetPerDay = Number(p.objetivo_calorico_diario) || null;
         const avgMeals = m.health.mealsCount;
         const lowProtein = m.health.proteinPct < 22 && m.health.caloriesIn > 0;
         const cards = [
@@ -1815,7 +1430,9 @@ export function generateCategoryAnalysis(state, period = 'semanal', category = '
                 tone: 'tip',
                 title: 'Ajuste con tu gasto deportivo',
                 message: period === 'diario'
-                    ? `Tu meta ajustada hoy suma ${m.training.caloriesBurned} kcal del entreno a tus ${targetPerDay} kcal base (${targetPerDay + m.training.caloriesBurned} kcal totales). Usa alimentos completos y añade los que uses a diario desde "+ Crear alimento".`
+                    ? (m.training.caloriesBurned == null
+                        ? `La app no mide las calorías del entrenamiento. Has registrado ${m.health.caloriesIn} kcal consumidas${targetPerDay ? ` frente al objetivo configurado de ${targetPerDay} kcal` : ''}.`
+                        : `Has registrado ${m.training.caloriesBurned} kcal de gasto. Has consumido ${m.health.caloriesIn} kcal${targetPerDay ? ` frente al objetivo configurado de ${targetPerDay} kcal` : ''}.`)
                     : `Acumulas ${avgMeals} ingestas registradas en ${m.label.toLowerCase()} con un total de ${m.health.caloriesIn.toLocaleString()} kcal.`,
             },
             {
@@ -1936,7 +1553,7 @@ export function generateCategoryAnalysis(state, period = 'semanal', category = '
             role: 'Entrenador Personal',
             tone: m.training.sessionsCount > 0 ? 'success' : 'focus',
             title: 'Estado físico y combustible',
-            message: `${greet}en ${m.label.toLowerCase()} llevas ${m.training.sessionsCount} sesiones (${m.training.totalTonnage.toLocaleString()} kg movidos) y ${m.health.protein}g de proteína registrados. ${m.training.sessionsCount > 0 && m.health.protein < 80 ? 'Sube algo más la proteína para acompañar el desgaste muscular.' : 'Buen tándem entre entrenamiento y nutrición.'}`,
+            message: `${greet}en ${m.label.toLowerCase()} llevas ${m.training.sessionsCount} sesiones (${m.training.totalTonnage.toLocaleString()} kg movidos) y ${m.health.protein}g de proteína registrados. Para valorar si la proteína se ajusta a tu objetivo necesito un objetivo nutricional configurado y tus datos completos.`,
         },
         {
             id: 'gen-asst-1',
@@ -1951,7 +1568,7 @@ export function generateCategoryAnalysis(state, period = 'semanal', category = '
             tone: 'tip',
             title: 'Siguiente palanca recomendada',
             message: m.work.overtimeHours > 3
-                ? `Tienes varias horas extra acumuladas (${m.work.overtimeHours}h). Protege hoy un bloque sin pantallas antes de dormir.`
+                ? `Has registrado ${m.work.overtimeHours} horas extra en este periodo.`
                 : pendingAppts.length > 0
                     ? `Revisa tu próxima cita "${pendingAppts[0].titulo}" (${pendingAppts[0].fecha} a las ${pendingAppts[0].hora}) y actualiza su estado al terminarla.`
                     : `Todo bajo control. Aprovecha la pestaña de cada categoría arriba si quieres bajar al detalle técnico.`,

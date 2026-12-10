@@ -1,5 +1,5 @@
-// Motor de Inteligencia Artificial y Hábitos para Organizator
-// Integra: Open-Meteo Weather, Curva de Afluencia de Gimnasio y Google Gemini 2.0 Flash
+// Motor de asistente y consultas verificables para Organizator.
+// Integra clima Open-Meteo y proveedores de IA configurados por cada usuario.
 
 const CITIES_COORDINATES = {
     'madrid': { lat: 40.4168, lon: -3.7038, name: 'Madrid' },
@@ -25,7 +25,7 @@ const CITIES_COORDINATES = {
 };
 
 export async function getCityCoordinates(cityName) {
-    if (!cityName) return CITIES_COORDINATES['madrid'];
+    if (!cityName) return null;
     const raw = String(cityName).trim();
     const clean = raw.toLowerCase()
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -64,7 +64,7 @@ export async function getCityCoordinates(cityName) {
         // En caso de fallo de red en geocoding
     }
 
-    return { lat: 40.4168, lon: -3.7038, name: raw };
+    return null;
 }
 
 function interpretWeatherCode(code) {
@@ -75,12 +75,13 @@ function interpretWeatherCode(code) {
     if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) return { label: 'Lluvia', icon: '🌧️', isRain: true };
     if ([71, 73, 75, 85, 86].includes(code)) return { label: 'Nieve', icon: '❄️', isRain: true };
     if ([95, 96, 99].includes(code)) return { label: 'Tormenta', icon: '⛈️', isRain: true };
-    return { label: 'Templado', icon: '⛅', isRain: false };
+    return { label: 'Condición no reconocida', icon: '⛅', isRain: null };
 }
 
 // 1. Clima en tiempo real (Open-Meteo)
-export async function fetchWeather(cityName = 'Madrid') {
+export async function fetchWeather(cityName = '') {
     const coords = await getCityCoordinates(cityName);
+    if (!coords) return { unavailable: true, city: cityName || null };
     try {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&current=temperature_2m,precipitation,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&forecast_days=1&timezone=auto`;
         const res = await fetch(url, { headers: { Accept: 'application/json' } });
@@ -88,7 +89,7 @@ export async function fetchWeather(cityName = 'Madrid') {
         const data = await res.json();
 
         const current = data.current || {};
-        const weatherInfo = interpretWeatherCode(current.weather_code ?? 0);
+        const weatherInfo = current.weather_code == null ? null : interpretWeatherCode(current.weather_code);
 
         const hourly = [];
         if (data.hourly && Array.isArray(data.hourly.time)) {
@@ -103,92 +104,40 @@ export async function fetchWeather(cityName = 'Madrid') {
                 hourly.push({
                     time: hourStr,
                     hour: parseInt(hourStr.split(':')[0], 10),
-                    temp: Math.round(temps[i] ?? 18),
-                    rainProb: probs[i] ?? 0,
-                    weather: interpretWeatherCode(hCode),
+                    temp: temps[i] == null ? null : Math.round(temps[i]),
+                    rainProb: probs[i] ?? null,
+                    weather: codes[i] == null ? null : interpretWeatherCode(hCode),
                 });
             }
         }
 
         return {
             city: coords.name,
-            temp: Math.round(current.temperature_2m ?? 18),
-            label: weatherInfo.label,
-            icon: weatherInfo.icon,
-            isRain: weatherInfo.isRain,
+            temp: current.temperature_2m == null ? null : Math.round(current.temperature_2m),
+            label: weatherInfo?.label || null,
+            icon: weatherInfo?.icon || null,
+            isRain: weatherInfo?.isRain ?? null,
             hourly,
         };
     } catch (e) {
-        const defaultHourly = [];
-        for (let h = 7; h <= 23; h++) {
-            defaultHourly.push({
-                time: `${String(h).padStart(2, '0')}:00`,
-                hour: h,
-                temp: 18,
-                rainProb: 0,
-                weather: { label: 'Despejado', icon: '☀️', isRain: false },
-            });
-        }
-        return {
-            city: coords.name,
-            temp: 19,
-            label: 'Despejado',
-            icon: '☀️',
-            isRain: false,
-            hourly: defaultHourly,
-        };
+        return { unavailable: true, city: coords.name };
     }
 }
 
-// 2. Modelo de afluencia por hora (Alineado con el estudio de horas punta de Google para gimnasios)
-export function getGymCrowdAtHour(hour, isWeekend = false, isRaining = false) {
-    let crowd = 30;
-
-    if (isWeekend) {
-        if (hour >= 6 && hour <= 8) crowd = 15;
-        else if (hour >= 9 && hour <= 12) crowd = 65;
-        else if (hour >= 13 && hour <= 16) crowd = 35;
-        else if (hour >= 17 && hour <= 20) crowd = 45;
-        else crowd = 18;
-    } else {
-        // Basado en el patrón de Google Popular Times de gimnasios en España
-        if (hour <= 6) crowd = 15;
-        else if (hour === 7) crowd = 25;
-        else if (hour === 8) crowd = 35;
-        else if (hour >= 9 && hour <= 11) crowd = 42;
-        else if (hour >= 12 && hour <= 13) crowd = 48;
-        else if (hour === 14) crowd = 60; // Típico pico de mediodía (un poco concurrido)
-        else if (hour === 15) crowd = 68;
-        else if (hour === 16) crowd = 75;
-        else if (hour === 17) crowd = 82;
-        else if (hour >= 18 && hour <= 19) crowd = 95; // Pico máximo de tarde (hora punta)
-        else if (hour === 20) crowd = 82;
-        else if (hour === 21) crowd = 55;
-        else if (hour === 22) crowd = 30;
-        else crowd = 15;
-    }
-
-    if (isRaining && hour >= 17 && hour <= 21) {
-        crowd = Math.min(99, crowd + 5);
-    }
-
-    let category = 'Baja';
-    let color = '#34D399';
-    if (crowd > 75) {
-        category = 'Alta (Hora punta)';
-        color = '#FB7185';
-    } else if (crowd > 45) {
-        category = 'Media';
-        color = '#F59E0B';
-    }
-
-    return { crowd, category, color };
-}
+// No se dispone de una fuente de afluencia real por gimnasio; no se generan porcentajes estimados.
 
 function parseHourSimple(hhmm, fallback) {
     if (!hhmm || !String(hhmm).includes(':')) return fallback;
     const h = parseInt(String(hhmm).split(':')[0], 10);
     return !isNaN(h) && h >= 0 && h <= 23 ? h : fallback;
+}
+
+function parseTimeMinutes(value) {
+    const match = String(value || '').match(/^(\d{2}):(\d{2})$/);
+    if (!match) return null;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    return hour <= 23 && minute <= 59 ? hour * 60 + minute : null;
 }
 
 function getAgeFromBirthDate(fechaNacimiento) {
@@ -245,7 +194,7 @@ export function extractUserHabits(storeState) {
         });
     });
 
-    const targetKcal = Number(profile.objetivo_calorico_diario || 2400);
+    const targetKcal = Number(profile.objetivo_calorico_diario) || null;
 
     // Entrenamientos
     const recentWorkouts = [...workouts].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
@@ -257,13 +206,7 @@ export function extractUserHabits(storeState) {
         daysSinceLastWorkout = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
     }
 
-    const lastWorkoutType = lastWorkout?.tipo_entrenamiento || profile.rutina_tipo || 'Fuerza';
-    let suggestedMuscle = 'Torso';
-    if (lastWorkoutType.toLowerCase().includes('torso') || lastWorkoutType.toLowerCase().includes('pecho')) {
-        suggestedMuscle = 'Pierna / Cadena posterior';
-    } else if (lastWorkoutType.toLowerCase().includes('pierna')) {
-        suggestedMuscle = 'Torso / Tracción o Empuje';
-    }
+    const suggestedMuscle = String(profile.rutina_detalle || '').trim() || null;
 
     // Jornadas
     const todayWork = workSessions.filter((w) => (w.fecha || '').startsWith(todayStr));
@@ -291,49 +234,49 @@ export function extractUserHabits(storeState) {
         nombre: profile.nombre || 'Usuario',
         apellidos: profile.apellidos || '',
         edad: getAgeFromBirthDate(profile.fecha_nacimiento),
-        sexo: profile.sexo || 'hombre',
+        sexo: profile.sexo || null,
         provincia: profile.provincia || '',
-        ciudad: profile.ciudad || 'Madrid',
-        gimnasio: profile.gimnasio_nombre || 'Basic-Fit Centro',
-        horarioPreferido: profile.horario_preferido_gym || 'tarde',
-        nivelActividad: profile.nivel_actividad || 'moderado',
-        horasSueno: Number(profile.horas_sueno) || 7.5,
-        horaDespertar: profile.hora_despertar || '07:30',
-        horaDormir: profile.hora_dormir || '23:30',
-        prioridadPrincipal: profile.prioridad_principal || 'equilibrio',
+        ciudad: profile.ciudad || null,
+        gimnasio: profile.gimnasio_nombre || null,
+        horarioPreferido: profile.horario_preferido_gym || null,
+        nivelActividad: profile.nivel_actividad || null,
+        horasSueno: Number(profile.horas_sueno) || null,
+        horaDespertar: profile.hora_despertar || null,
+        horaDormir: profile.hora_dormir || null,
+        prioridadPrincipal: profile.prioridad_principal || null,
 
         // Trabajo y economía
-        situacionLaboral: profile.situacion_laboral || 'asalariado',
-        horarioLaboralInicio: profile.horario_laboral_inicio || '09:00',
-        horarioLaboralFin: profile.horario_laboral_fin || '18:00',
+        situacionLaboral: profile.situacion_laboral || null,
+        horarioLaboralInicio: profile.horario_laboral_inicio || null,
+        horarioLaboralFin: profile.horario_laboral_fin || null,
         jornadaPartida: !!profile.jornada_partida,
-        diasLaborables: profile.dias_laborables || 'L-V',
+        diasLaborables: profile.dias_laborables || null,
         precioHora: Number(profile.precio_hora) || 0,
         ingresosFijos: Number(profile.ingresos_fijos) || 0,
         gastosFijos: Number(profile.gastos_fijos) || 0,
         saldoDisponible: Number(profile.saldo_disponible) || 0,
-        metaAhorroMensual: Number(profile.objetivo_ahorro_mensual) || 0,
+        metaAhorroMensual: Number(profile.objetivo_ahorro_mensual) || null,
         presupuestoComidaSemanal: Number(profile.presupuesto_comida_semanal) || 0,
 
         // Dieta y biometría
         pesoActual: Number(profile.peso_actual) || 0,
         alturaCm: Number(profile.altura_cm) || 0,
         pesoObjetivo: Number(profile.peso_objetivo) || 0,
-        comidasAlDia: Number(profile.comidas_al_dia) || 4,
-        objetivoNutricional: profile.objetivo_nutricional || 'mantenimiento',
-        tipoDieta: profile.tipo_dieta || 'omnivora',
+        comidasAlDia: Number(profile.comidas_al_dia) || null,
+        objetivoNutricional: profile.objetivo_nutricional || null,
+        tipoDieta: profile.tipo_dieta || null,
         alergias: profile.alergias_intolerancias || '',
-        objetivoAguaLitros: Number(profile.objetivo_agua_litros) || 2.5,
-        objetivoProt: Number(profile.objetivo_proteina_g) || 150,
-        objetivoCarbs: Number(profile.objetivo_carbohidratos_g) || 250,
-        objetivoGrasas: Number(profile.objetivo_grasas_g) || 75,
+        objetivoAguaLitros: Number(profile.objetivo_agua_litros) || null,
+        objetivoProt: Number(profile.objetivo_proteina_g) || null,
+        objetivoCarbs: Number(profile.objetivo_carbohidratos_g) || null,
+        objetivoGrasas: Number(profile.objetivo_grasas_g) || null,
 
         // Entrenamiento
-        deportes: Array.isArray(profile.deportes_practicados) ? profile.deportes_practicados : ['Gimnasio / Fuerza'],
-        nivelExperiencia: profile.nivel_experiencia || 'intermedio',
-        frecuenciaEntrenos: Number(profile.objetivo_entrenos_semanales) || 4,
-        duracionSesion: Number(profile.duracion_sesion_minutos) || 60,
-        materialDisponible: profile.material_disponible || 'gimnasio_comercial',
+        deportes: Array.isArray(profile.deportes_practicados) ? profile.deportes_practicados : [],
+        nivelExperiencia: profile.nivel_experiencia || null,
+        frecuenciaEntrenos: Number(profile.objetivo_entrenos_semanales) || null,
+        duracionSesion: Number(profile.duracion_sesion_minutos) || null,
+        materialDisponible: profile.material_disponible || null,
         rutinaTipo: profile.rutina_tipo || '',
         rutinaDetalle: profile.rutina_detalle || '',
         recordsPersonales: profile.records_personales || '',
@@ -362,10 +305,14 @@ export function extractUserHabits(storeState) {
 // 4. Calcular Hueco Óptimo de Gimnasio
 export function calculateGymRecommendation(storeState, weatherData) {
     const habits = extractUserHabits(storeState);
+    const weekday = new Date().toLocaleDateString('es-ES', { weekday: 'long' }).toLowerCase();
+    const normalizeDay = (value) => String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const todayRoutine = (storeState?.routines || []).find((routine) =>
+        (Array.isArray(routine.dias) ? routine.dias : []).some((day) => normalizeDay(day) === normalizeDay(weekday))
+    );
     const now = new Date();
     const currentHour = now.getHours();
     const isWeekend = now.getDay() === 0 || now.getDay() === 6;
-    const isRain = !!weatherData?.isRain;
 
     const busyHours = new Set();
     (habits?.todayAppts || []).forEach((a) => {
@@ -374,76 +321,86 @@ export function calculateGymRecommendation(storeState, weatherData) {
         }
     });
 
-    const workStartHour = parseHourSimple(habits?.horarioLaboralInicio, 9);
-    const workEndHour = parseHourSimple(habits?.horarioLaboralFin, 18);
+    const workStartHour = parseHourSimple(habits?.horarioLaboralInicio, null);
+    const workEndHour = parseHourSimple(habits?.horarioLaboralFin, null);
+    const profile = storeState?.profile || {};
+    const weeklySchedule = profile.horario_semanal && typeof profile.horario_semanal === 'object' ? profile.horario_semanal : {};
+    const weekdayKeys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+    const todaySchedule = Array.isArray(weeklySchedule[weekdayKeys[now.getDay()]]) ? weeklySchedule[weekdayKeys[now.getDay()]] : [];
+    const hasWeeklySchedule = Object.values(weeklySchedule).some((ranges) => Array.isArray(ranges) && ranges.length > 0);
+    const hasWorkSchedule = !!profile.horario_laboral_confirmado && (hasWeeklySchedule || (workStartHour !== null && workEndHour !== null && !!habits?.diasLaborables));
+    const workDays = normalizeDay(habits?.diasLaborables).toLowerCase();
+    const todayName = normalizeDay(weekday);
+    const compactDays = workDays.replace(/[\s.]/g, '');
+    const isWorkDay = ['l-v', 'lunes-viernes', 'lunesaviernes'].includes(compactDays)
+        ? !isWeekend
+        : ['l-s', 'lunes-sabado', 'lunesasabado'].includes(compactDays)
+            ? now.getDay() !== 0
+            : ['l-d', 'lunes-domingo'].includes(compactDays)
+                ? true
+                : workDays.split(/[,;/]+/).map((day) => day.trim()).includes(todayName);
     const startH = Math.max(6, currentHour);
     const candidateSlots = [];
 
     for (let h = startH; h <= 22; h++) {
-        const isDuringWork = !isWeekend && h >= workStartHour && h < workEndHour && h !== 14;
-        const isFree = !busyHours.has(h) && !isDuringWork;
-        const crowdInfo = getGymCrowdAtHour(h, isWeekend, isRain);
+        const slotStart = h * 60;
+        const slotEnd = (h + 1) * 60;
+        const overlaps = (range) => {
+            const start = parseTimeMinutes(range?.inicio);
+            const end = parseTimeMinutes(range?.fin);
+            return start !== null && end !== null && start < slotEnd && end > slotStart;
+        };
+        const isDuringWork = hasWorkSchedule && (hasWeeklySchedule
+            ? todaySchedule.some(overlaps)
+            : isWorkDay && h >= workStartHour && h < workEndHour);
+        const isFree = hasWorkSchedule ? !busyHours.has(h) && !isDuringWork : null;
         const hourlyWeather = weatherData?.hourly?.find((item) => item.hour === h) || {
-            temp: weatherData?.temp || 18,
-            weather: { icon: '🌤️', label: 'Agradable' },
-            rainProb: 0,
+            temp: weatherData?.temp ?? null,
+            weather: weatherData?.unavailable ? null : { icon: weatherData?.icon, label: weatherData?.label },
+            rainProb: null,
         };
 
         candidateSlots.push({
             hour: h,
             timeLabel: `${String(h).padStart(2, '0')}:00`,
-            crowd: crowdInfo.crowd,
-            crowdLabel: crowdInfo.category,
-            crowdColor: crowdInfo.color,
             temp: hourlyWeather.temp,
-            weatherIcon: hourlyWeather.weather.icon,
-            weatherLabel: hourlyWeather.weather.label,
+            weatherIcon: hourlyWeather.weather?.icon || null,
+            weatherLabel: hourlyWeather.weather?.label || null,
             rainProb: hourlyWeather.rainProb,
             isFree,
         });
     }
 
-    const freeSlots = candidateSlots.filter((s) => s.isFree);
+    const freeSlots = candidateSlots.filter((s) => s.isFree === true);
     let bestSlot = null;
 
     if (habits?.horarioPreferido === 'mañana') {
-        bestSlot = freeSlots.find((s) => s.hour <= 11) || freeSlots[0];
+        bestSlot = freeSlots.find((s) => s.hour <= 11) || freeSlots[0] || null;
     } else if (habits?.horarioPreferido === 'mediodia') {
-        bestSlot = freeSlots.find((s) => s.hour >= 13 && s.hour <= 16 && s.crowd < 50) || freeSlots[0];
+        bestSlot = freeSlots.find((s) => s.hour >= 13 && s.hour <= 16) || freeSlots[0] || null;
     } else if (habits?.horarioPreferido === 'noche') {
-        bestSlot = freeSlots.find((s) => s.hour >= 21) || freeSlots[0];
+        bestSlot = freeSlots.find((s) => s.hour >= 21) || freeSlots[0] || null;
     } else {
-        bestSlot = freeSlots.find((s) => s.hour >= 19 && s.crowd <= 60) ||
-            freeSlots.find((s) => s.crowd < 45) ||
-            freeSlots[0] ||
-            candidateSlots[candidateSlots.length - 1];
+        bestSlot = freeSlots.find((s) => s.hour >= 19) || freeSlots[0] || null;
     }
 
-    let fuelTip = 'Llega bien hidratado con agua y sal marina.';
-    if (habits?.todayProt < 80) {
-        fuelTip = `Llevas ${habits.todayProt}g de proteína: añade una fuente proteica (pollo, huevos o batido) 1 hora antes de entrenar.`;
-    } else if (habits?.todayKcal < habits.targetKcal * 0.5) {
-        fuelTip = 'Llevas pocas calorías hoy: añade hidratos rápidos (fruta o arroz) 45 min antes para tener energía alta.';
-    }
+    const fuelTip = habits?.targetKcal
+        ? `Según las comidas registradas llevas ${habits.todayKcal} kcal de un objetivo de ${habits.targetKcal} kcal.`
+        : 'No hay un objetivo calórico configurado; no puedo calcular cuánto te falta.';
 
     return {
-        gymName: habits?.gimnasio || 'Basic-Fit Centro',
-        cityName: habits?.ciudad || 'Madrid',
-        bestSlot: bestSlot || {
-            hour: 19,
-            timeLabel: '19:30',
-            crowd: 38,
-            crowdLabel: 'Baja',
-            crowdColor: '#34D399',
-            temp: 18,
-            weatherIcon: '🌤️',
-            weatherLabel: 'Agradable',
-            rainProb: 0,
-        },
-        suggestedMuscle: habits?.suggestedMuscle || 'Torso',
+        gymName: habits?.gimnasio || 'Gimnasio no especificado',
+        cityName: habits?.ciudad || 'Ubicación no especificada',
+        bestSlot,
+        suggestedMuscle: habits?.suggestedMuscle || null,
+        userRoutine: todayRoutine
+            ? `${todayRoutine.nombre}: ${(todayRoutine.ejercicios || []).map((exercise) => exercise.nombre).join(', ')}`
+            : String(profile.rutina_detalle || '').trim() || null,
         daysSinceLastWorkout: habits?.daysSinceLastWorkout ?? 1,
         slots: candidateSlots,
         fuelTip,
+        crowdAvailability: 'unavailable',
+        scheduleAvailability: hasWorkSchedule ? 'available' : 'unavailable',
     };
 }
 
@@ -467,8 +424,12 @@ export function generateDailyBriefing(storeState, weatherData) {
         ? `Tienes ${habits.todayAppts.length} cita(s) pendiente(s) hoy (próxima: "${habits.todayAppts[0].titulo}" a las ${habits.todayAppts[0].hora}).`
         : 'Tu agenda no tiene citas pendientes hoy.';
 
-    const weatherText = `${weatherData.temp}°C ${weatherData.icon} en ${weatherData.city} (${weatherData.label}).`;
-    const gymAdvice = `Ventana óptima para ${gymRec.gymName}: hoy a las ${gymRec.bestSlot.timeLabel} (${gymRec.bestSlot.crowd}% de afluencia, ${gymRec.bestSlot.crowdLabel.toLowerCase()}). Toca estimular ${gymRec.suggestedMuscle}.`;
+    const weatherText = weatherData && !weatherData.unavailable
+        ? `${weatherData.temp ?? 'Temperatura no disponible'}°C ${weatherData.icon || ''} en ${weatherData.city} (${weatherData.label}).`
+        : 'No se pudo obtener el clima actual; no se muestra una estimación.';
+    const gymAdvice = gymRec.bestSlot
+        ? `Según el horario laboral y las citas registradas, tienes una franja libre desde las ${gymRec.bestSlot.timeLabel}. La afluencia del gimnasio no está conectada a una fuente verificable.`
+        : 'No encuentro una franja libre posterior en el horario y las citas registradas. La afluencia del gimnasio no está conectada a una fuente verificable.';
 
     return {
         momentLabel,
@@ -481,99 +442,179 @@ export function generateDailyBriefing(storeState, weatherData) {
     };
 }
 
-// 6. Consulta a la IA Real (Gemini con fallback de modelos) con contexto verificable
-const GEMINI_MODELS = [
-    'gemini-flash-lite-latest',
-    'gemini-flash-latest',
-    'gemini-3.8-flash',
-    'gemini-pro-latest',
-];
+// 6. Consulta al proveedor elegido por el usuario con contexto verificable
+const AI_PROVIDERS = {
+    gemini: { label: 'Gemini', model: 'gemini-flash-latest', endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent' },
+    openai: { label: 'OpenAI', model: 'gpt-5.4-mini', endpoint: 'https://api.openai.com/v1/chat/completions' },
+    claude: { label: 'Claude Haiku 5.5', model: 'claude-haiku-5-5', endpoint: 'https://api.anthropic.com/v1/messages' },
+    deepseek: { label: 'DeepSeek', model: 'deepseek-flash', endpoint: 'https://api.deepseek.com/chat/completions' },
+};
+
+export async function readNutritionLabelImage(imageBase64, mimeType = 'image/jpeg', storeState) {
+    const providerId = storeState?.profile?.ai_provider || 'gemini';
+    const provider = AI_PROVIDERS[providerId] || AI_PROVIDERS.gemini;
+    const apiKey = (storeState?.profile?.ai_api_key || (providerId === 'gemini' ? storeState?.profile?.gemini_api_key : '') || '').trim();
+    if (!apiKey) throw new Error(`Configura tu clave API de ${provider.label} para leer la etiqueta. También puedes introducir los valores manualmente.`);
+
+    const instruction = 'Lee únicamente el texto visible de la etiqueta nutricional. No completes valores que no se vean; usa null cuando falte o no se lea. Devuelve solo JSON válido con este formato: {"name":string|null,"basis":"per_100g"|"per_serving"|"unknown","serving_grams":number|null,"kcal":number|null,"protein_g":number|null,"carbohydrates_g":number|null,"fat_g":number|null}. Si aparecen valores por 100 g, usa basis per_100g. Si aparecen por ración, incluye el peso de la ración solo cuando esté impreso. Usa kcal, no kJ, únicamente cuando la etiqueta muestre la equivalencia o el valor kcal.';
+    const headers = { 'Content-Type': 'application/json' };
+    let url = provider.endpoint;
+    let body;
+
+    if (providerId === 'gemini') {
+        url += `?key=${encodeURIComponent(apiKey)}`;
+        body = { contents: [{ role: 'user', parts: [{ text: instruction }, { inline_data: { mime_type: mimeType, data: imageBase64 } }] }], generationConfig: { temperature: 0, maxOutputTokens: 300 } };
+    } else if (providerId === 'claude') {
+        headers['x-api-key'] = apiKey;
+        headers['anthropic-version'] = '2023-06-01';
+        headers['anthropic-dangerous-direct-browser-access'] = 'true';
+        body = { model: provider.model, max_tokens: 180, output_config: { effort: 'low' }, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mimeType, data: imageBase64 } }, { type: 'text', text: instruction }] }] };
+    } else {
+        headers.Authorization = `Bearer ${apiKey}`;
+        body = providerId === 'openai'
+            ? { model: provider.model, max_completion_tokens: 300, messages: [{ role: 'user', content: [{ type: 'text', text: instruction }, { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } }] }] }
+            : { model: provider.model, max_tokens: 300, messages: [{ role: 'user', content: [{ type: 'text', text: instruction }, { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } }] }] };
+    }
+
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result?.error?.message || result?.message || `HTTP ${response.status}`);
+    const text = providerId === 'gemini'
+        ? (result?.candidates?.[0]?.content?.parts || []).map((part) => part.text || '').join('')
+        : providerId === 'claude'
+            ? (result?.content || []).map((part) => part.text || '').join('')
+            : result?.choices?.[0]?.message?.content;
+    const match = String(text || '').match(/\{[\s\S]*\}/);
+    if (!match) throw new Error('No pude leer una respuesta estructurada de la etiqueta. Introduce los valores manualmente.');
+    const parsed = JSON.parse(match[0]);
+    const asNumber = (value) => Number.isFinite(Number(value)) && value !== null && value !== '' && Number(value) >= 0 ? Number(value) : null;
+    const servingGrams = asNumber(parsed.serving_grams);
+    const basis = parsed.basis;
+    const convertTo100g = (value) => {
+        const amount = asNumber(value);
+        if (basis === 'per_100g') return amount;
+        if (basis === 'per_serving' && servingGrams > 0 && amount !== null) return amount * 100 / servingGrams;
+        return null;
+    };
+    return {
+        nombre: typeof parsed.name === 'string' ? parsed.name.trim() : '',
+        kcal_100g: convertTo100g(parsed.kcal),
+        proteina_100g: convertTo100g(parsed.protein_g),
+        carbohidratos_100g: convertTo100g(parsed.carbohydrates_g),
+        grasas_100g: convertTo100g(parsed.fat_g),
+        basis,
+        servingGrams,
+    };
+}
 
 export async function askPersonalAssistant(userMessage, storeState, weatherData) {
     const habits = extractUserHabits(storeState);
     const gymRec = calculateGymRecommendation(storeState, weatherData);
+    const wantsRoutineAction = /\b(crea|crear|añade|anade|añadir|anadir|guarda|guardar|registra|registrar|haz|hazme|diseña|disena|diseñar|disenar)\b[\s\S]{0,80}\b(rutina|plan de entrenamiento)\b/i.test(userMessage);
+    const normalizeText = (value) => String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const query = normalizeText(userMessage);
+    const wantsNutrition = /comida|comer|desayun|almorz|cenar|meriend|alimento|dieta|caloria|kcal|proteina|macro|nutricion|peso|adelgazar|engordar|alergia/.test(query);
+    const wantsTraining = wantsRoutineAction || /entreno|entrenam|entrenar|ejercicio|rutina|musculo|fuerza|gimnasio|gym|serie|repeticion|torso|pierna/.test(query);
+    const wantsFinance = /ahorr|puedo guardar|podria guardar|guardar al mes|reserv|gasto|ingreso|sueldo|dinero|presupuesto|finanza|saldo|economia|economico/.test(query);
+    const wantsSchedule = /agenda|cita|horario|hueco|disponible|cuando ir|a que hora/.test(query);
+    const wantsWeather = /clima|tiempo|lluvia|temperatura/.test(query);
 
-    const apiKey = (storeState?.profile?.gemini_api_key || '').trim() ||
-        (typeof process !== 'undefined' && process.env ? (process.env.EXPO_PUBLIC_GEMINI_API_KEY || '').trim() : '');
+    const providerId = storeState?.profile?.ai_provider || 'gemini';
+    const provider = AI_PROVIDERS[providerId] || AI_PROVIDERS.gemini;
+    const apiKey = (storeState?.profile?.ai_api_key || (providerId === 'gemini' ? storeState?.profile?.gemini_api_key : '') || '').trim();
 
     if (!apiKey) {
         return {
             source: 'config_required',
-            text: `Para que la IA procese tus datos con un modelo de lenguaje real, añade tu clave de Gemini en Ajustes o en el archivo .env.`,
+            text: `Para usar ${provider.label}, selecciona el proveedor y añade tu propia clave API en Configuración.`,
         };
     }
 
-    const todayDayName = new Date().toLocaleDateString('es-ES', { weekday: 'long' });
-    const promptContext = `Eres el Asistente Personal, Asesor Financiero y Preparador Físico de confianza de Organizator.
-Usuario: ${habits.nombre}${habits.apellidos ? ` ${habits.apellidos}` : ''}${habits.edad ? ` (${habits.edad} años, ${habits.sexo})` : ''}.
-Fecha y día actual: ${todayDayName}, ${new Date().toLocaleDateString('es-ES')}.
+    const now = new Date();
+    const today = now.toISOString().slice(0, 10);
+    const month = today.slice(0, 7);
+    const monthTransactions = (storeState?.transactions || []).filter((tx) => String(tx.fecha || '').startsWith(month));
+    const monthlyIncome = monthTransactions.filter((tx) => tx.tipo?.toLowerCase() === 'ingreso').reduce((sum, tx) => sum + Number(tx.cantidad || 0), 0);
+    const monthlyExpenses = monthTransactions.filter((tx) => tx.tipo?.toLowerCase() === 'gasto').reduce((sum, tx) => sum + Number(tx.cantidad || 0), 0);
+    const userName = [habits.nombre, habits.apellidos].filter(Boolean).join(' ');
+    const sections = [
+        `Asistente personal de Organizator. Responde en español, breve y directo. Usa solo estos datos; no inventes ni completes ausencias. Si faltan datos, dilo. Usuario: ${userName || 'sin nombre'}. Fecha: ${now.toLocaleDateString('es-ES')}.`,
+    ];
 
-PERFIL COMPLETO DEL USUARIO:
-- Ubicación: ${habits.ciudad}${habits.provincia ? ` (${habits.provincia})` : ''}.
-- Meteorología en tiempo real: ${weatherData.temp}°C, ${weatherData.label} (${weatherData.isRain ? 'Hay lluvia prevista' : 'Cielo despejado sin lluvia'}).
-- Estilo de vida: Actividad diaria ${habits.nivelActividad}, duerme ~${habits.horasSueno}h (${habits.horaDespertar} - ${habits.horaDormir}), prioridad principal: ${habits.prioridadPrincipal}.
-- Situación y horario laboral: ${habits.situacionLaboral}, horario ${habits.horarioLaboralInicio}-${habits.horarioLaboralFin} (${habits.diasLaborables}${habits.jornadaPartida ? ', jornada partida' : ''})${habits.precioHora > 0 ? `, tarifa ${habits.precioHora} €/h` : ''}.
-- Economía declarada: ${habits.ingresosFijos > 0 ? `Ingresos fijos ${habits.ingresosFijos} €/mes, ` : ''}${habits.gastosFijos > 0 ? `gastos fijos ${habits.gastosFijos} €/mes, ` : ''}${habits.saldoDisponible > 0 ? `saldo inicial ${habits.saldoDisponible} €, ` : ''}${habits.metaAhorroMensual > 0 ? `meta ahorro ${habits.metaAhorroMensual} €/mes` : 'sin meta de ahorro fijada'}.
-- Biometría y dieta: ${habits.pesoActual > 0 ? `${habits.pesoActual} kg` : 'peso no indicado'}${habits.alturaCm > 0 ? `, ${habits.alturaCm} cm` : ''}${habits.pesoObjetivo > 0 ? `, objetivo ${habits.pesoObjetivo} kg` : ''}. Meta: ${habits.objetivoNutricional}, ${habits.comidasAlDia} comidas/día, dieta ${habits.tipoDieta}${habits.alergias ? ` (evita: ${habits.alergias})` : ''}.
-- Objetivos diarios de macros: ${habits.targetKcal} kcal (${habits.objetivoProt}g prot, ${habits.objetivoCarbs}g carbos, ${habits.objetivoGrasas}g grasas, ${habits.objetivoAguaLitros}L agua).
-- Deportes y entrenamiento: ${habits.deportes.join(', ')} (nivel ${habits.nivelExperiencia}, ${habits.frecuenciaEntrenos} días/semana, ~${habits.duracionSesion} min/sesión, entorno: ${habits.materialDisponible}).
-- Gimnasio habitual: ${habits.gimnasio} (preferencia: ${habits.horarioPreferido}).
-- Rutina habitual: ${habits.rutinaTipo}${habits.rutinaDetalle ? ` (${habits.rutinaDetalle})` : ''}.
-- Récords personales (PRs): ${habits.recordsPersonales || 'No especificados aún'}.
-- Lesiones o limitaciones: ${habits.lesiones || 'Ninguna reportada'}.
-
-DATOS REGISTRADOS HOY:
-- Curva de afluencia estimada hoy para su gym: ${gymRec.slots.map((s) => `${s.timeLabel}:${s.crowd}%`).join(', ')}.
-- Franja recomendada hoy según su horario y agenda: ${gymRec.bestSlot.timeLabel} (~${gymRec.bestSlot.crowd}% afluencia).
-- Grupo muscular sugerido hoy: ${gymRec.suggestedMuscle} (${habits.daysSinceLastWorkout === 999 ? 'sin registros previos' : `hace ${habits.daysSinceLastWorkout} días de su último entreno`}).
-- Último entrenamiento: ${habits.lastWorkout ? `${habits.lastWorkout.tipo_entrenamiento} (${habits.lastWorkout.fecha}, ${habits.lastWorkout.duracion_minutos} min, ${habits.lastWorkout.tonelaje || 0} kg)` : 'Ninguno registrado aún'}.
-- Nutrición de hoy: ${habits.todayKcal} / ${habits.targetKcal} kcal consumidas (${habits.todayProt}g proteína, ${habits.todayCarbs}g carbohidratos, ${habits.todayFats}g grasas en ${habits.todayMealsCount} comidas).
-- Alimentos ingeridos hoy: ${habits.todayFoodNames.join(', ') || 'Ninguno registrado todavía'}.
-- Jornada laboral hoy: ${habits.todayWorkHrs}h registradas. Gastos hoy: ${habits.todayExpenses} €.
-- Citas pendientes hoy: ${habits.todayAppts.map((a) => `${a.hora} - ${a.titulo} (${a.tipo})`).join(', ') || 'Ninguna cita pendiente'}.
-- Citas olvidadas: ${habits.forgottenAppts.map((a) => a.titulo).join(', ') || 'Ninguna'}.
-
-DIRECTRICES DE TONO Y ESTILO (OBLIGATORIAS):
-- Habla de forma COMPLETAMENTE NATURAL, cercana, humana y conversacional en español de España. Como si fueras un colega y entrenador personal de confianza que le habla de tú a tú.
-- PROHIBIDO TERMINANTEMENTE usar listas numeradas con negritas robóticas (NADA de '1. Cierre laboral:... 2. Entrenamiento:... 3. Agenda:...').
-- No uses esquemas rígidos ni plantillas fijas. Redáctalo como un consejo fluido en 2 párrafos concisos, prácticos y motivadores.
-- Adapta siempre tus recomendaciones a sus alergias, lesiones, horario laboral real, nivel de experiencia y objetivos declarados.`;
-
-    for (const model of GEMINI_MODELS) {
-        try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-            const response = await fetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    contents: [
-                        { role: 'user', parts: [{ text: `${promptContext}\n\nPregunta de ${habits.nombre}: "${userMessage}"` }] },
-                    ],
-                    generationConfig: {
-                        temperature: 0.7,
-                        maxOutputTokens: 700,
-                    },
-                }),
-            });
-
-            if (response.ok) {
-                const result = await response.json();
-                const parts = result?.candidates?.[0]?.content?.parts || [];
-                const aiText = parts.map((p) => p.text || '').join('');
-                if (aiText && aiText.trim()) {
-                    return {
-                        source: 'gemini',
-                        text: aiText.trim(),
-                    };
-                }
-            }
-        } catch (e) {
-            // Intenta el siguiente modelo del array
-        }
+    if (wantsNutrition) {
+        sections.push(`NUTRICIÓN: ${habits.pesoActual ? `${habits.pesoActual} kg` : 'peso sin registrar'}; objetivo ${habits.pesoObjetivo || 'sin registrar'} kg; meta ${habits.objetivoNutricional || 'sin registrar'}; dieta ${habits.tipoDieta || 'sin indicar'}; alergias ${habits.alergias || 'sin indicar'}. Objetivos: ${habits.targetKcal ?? 'sin configurar'} kcal, proteína ${habits.objetivoProt ?? 'sin configurar'} g, carbohidratos ${habits.objetivoCarbs ?? 'sin configurar'} g, grasas ${habits.objetivoGrasas ?? 'sin configurar'} g. Hoy: ${habits.todayKcal} kcal, ${habits.todayProt} g proteína, ${habits.todayCarbs} g carbohidratos, ${habits.todayFats} g grasas; comidas: ${habits.todayFoodNames.slice(0, 8).join(', ') || 'ninguna registrada'}.`);
     }
+    if (wantsTraining) {
+        sections.push(`ENTRENAMIENTO: deportes ${habits.deportes.join(', ') || 'sin indicar'}; experiencia ${habits.nivelExperiencia || 'sin indicar'}; lesiones ${habits.lesiones || 'ninguna reportada'}. Rutina registrada: ${gymRec.userRoutine || 'ninguna'}. Último entreno: ${habits.lastWorkout ? `${habits.lastWorkout.tipo_entrenamiento}, ${habits.lastWorkout.fecha}, ${habits.lastWorkout.duracion_minutos} min` : 'ninguno registrado'}. Respeta la rutina del usuario; no deduzcas qué grupo muscular toca.`);
+    }
+    if (wantsFinance) {
+        sections.push(`FINANZAS: ingresos fijos declarados ${habits.ingresosFijos || 'sin dato'} €/mes; gastos fijos ${habits.gastosFijos || 'sin dato'} €/mes; saldo declarado ${habits.saldoDisponible || 'sin dato'} €; meta de ahorro ${habits.metaAhorroMensual || 'sin dato'} €/mes. Movimientos registrados este mes (${monthTransactions.length}): ingresos ${monthlyIncome.toFixed(2)} €, gastos ${monthlyExpenses.toFixed(2)} €. Usa estos datos como registros del usuario, no como movimientos verificados por el banco.`);
+    }
+    if (wantsSchedule) {
+        sections.push(`AGENDA: horario laboral confirmado ${storeState?.profile?.horario_laboral_confirmado ? `${habits.horarioLaboralInicio || '?'}-${habits.horarioLaboralFin || '?'} (${habits.diasLaborables || 'días sin indicar'})` : 'no'}; franja libre calculable ${gymRec.bestSlot?.timeLabel || 'no'}. Citas de hoy: ${habits.todayAppts.map((a) => `${a.hora} ${a.titulo}`).join('; ') || 'ninguna'}.`);
+    }
+    if (wantsWeather) {
+        sections.push(`CLIMA: ${weatherData && !weatherData.unavailable ? `${weatherData.temp ?? 'sin temperatura'}°C, ${weatherData.label || 'condición no disponible'}${weatherData.city ? ` en ${weatherData.city}` : ''}` : 'sin datos verificados'}.`);
+    }
+    if (!wantsNutrition && !wantsTraining && !wantsFinance && !wantsSchedule && !wantsWeather) {
+        sections.push(`Resumen registrado hoy: nutrición ${habits.todayKcal} kcal; trabajo ${habits.todayWorkHrs} h; gastos ${habits.todayExpenses} €; citas pendientes ${habits.todayAppts.length}.`);
+    }
+    sections.push('Sé conciso. No afirmes que una fuente externa verificó los datos. No des consejos médicos ni financieros como certezas.');
+    if (wantsRoutineAction) {
+        sections.push('ACCIÓN: devuelve solo JSON válido: {"type":"routine","name":"...","days":["..."],"exercises":[{"name":"...","muscle_group":"...","sets":null,"reps":null,"weight_kg":null}],"message":"..."}. Conserva días y ejercicios pedidos literalmente; no inventes cargas ni repeticiones. Si el usuario pide diseñarla, marca las propuestas en message.');
+    }
+    const promptContext = sections.join('\n');
 
-    return {
-        source: 'offline_fallback',
-        text: `Hola ${habits.nombre}, no he podido conectar con el servicio de Gemini (comprueba tu clave o conexión). Según el análisis de tus registros, en ${habits.gimnasio} (${habits.ciudad}) el mejor hueco estimado es a las ${gymRec.bestSlot.timeLabel} (con ~${gymRec.bestSlot.crowd}% de afluencia prevista) y ${weatherData.temp}°C (${weatherData.label}). Te toca estimular ${gymRec.suggestedMuscle}. Llevas ${habits.todayWorkHrs}h de jornada y ${habits.todayProt}g de proteína: buen momento para merendar algo nutritivo antes de irte.`,
-    };
+    try {
+        const prompt = `${promptContext}\nPregunta: "${userMessage}"`;
+        const headers = { 'Content-Type': 'application/json' };
+        let body;
+        let url = provider.endpoint;
+        if (providerId === 'gemini') {
+            url += `?key=${encodeURIComponent(apiKey)}`;
+            body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.7, maxOutputTokens: wantsRoutineAction ? 600 : 300 } };
+        } else if (providerId === 'claude') {
+            headers['x-api-key'] = apiKey;
+            headers['anthropic-version'] = '2023-06-01';
+            headers['anthropic-dangerous-direct-browser-access'] = 'true';
+            body = {
+                model: provider.model,
+                max_tokens: wantsRoutineAction ? 600 : 300,
+                output_config: { effort: 'low' },
+                messages: [{ role: 'user', content: prompt }],
+            };
+        } else if (providerId === 'openai') {
+            headers.Authorization = `Bearer ${apiKey}`;
+            body = { model: provider.model, max_completion_tokens: wantsRoutineAction ? 600 : 300, messages: [{ role: 'user', content: prompt }] };
+        } else {
+            headers.Authorization = `Bearer ${apiKey}`;
+            body = { model: provider.model, max_tokens: wantsRoutineAction ? 600 : 300, temperature: 0.7, messages: [{ role: 'user', content: prompt }] };
+        }
+        const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result?.error?.message || result?.message || `HTTP ${response.status}`);
+        const aiText = providerId === 'gemini'
+            ? (result?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('')
+            : providerId === 'claude'
+                ? (result?.content || []).map((p) => p.text || '').join('')
+                : result?.choices?.[0]?.message?.content;
+        if (aiText && aiText.trim()) {
+            if (wantsRoutineAction) {
+                try {
+                    const match = aiText.match(/\{[\s\S]*\}/);
+                    const action = match ? JSON.parse(match[0]) : null;
+                    if (action?.type === 'routine' && typeof action.name === 'string' && Array.isArray(action.exercises) && action.exercises.every((exercise) => typeof exercise.name === 'string' && exercise.name.trim())) {
+                        return { source: providerId, text: action.message || 'Voy a guardar la rutina en tu cuenta.', action };
+                    }
+                } catch {
+                    // Si la respuesta no es un plan estructurado, no afirmamos que se haya guardado.
+                }
+                return { source: providerId, text: 'No pude convertir la respuesta en una rutina guardable. Pídemela indicando los días y ejercicios, y la guardaré cuando el formato sea válido.' };
+            }
+            return { source: providerId, text: aiText.trim() };
+        }
+        throw new Error('El proveedor devolvió una respuesta vacía.');
+    } catch (e) {
+        return { source: 'offline_fallback', text: `No he podido conectar con ${provider.label} (${e.message}). Comprueba la clave API y tu conexión.` };
+    }
 }

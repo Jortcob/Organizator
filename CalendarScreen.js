@@ -17,6 +17,7 @@ import {
     updateAppointmentStatus,
     deleteAppointment,
 } from './dataStore';
+import DateTimePickerField from './DateTimePickerField';
 
 const WEEKDAYS = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
 
@@ -37,7 +38,7 @@ export default function CalendarScreen({ onNavigate }) {
     // Modal nueva cita / reunión
     const [modalVisible, setModalVisible] = useState(false);
     const [newTitle, setNewTitle] = useState('');
-    const [newTime, setNewTime] = useState('17:00');
+    const [newTime, setNewTime] = useState('');
     const [newType, setNewType] = useState('Reunión');
     const [newNote, setNewNote] = useState('');
 
@@ -106,6 +107,10 @@ export default function CalendarScreen({ onNavigate }) {
         const appointments = (storeState.appointments || [])
             .filter((a) => matchDate(a.fecha))
             .sort((a, b) => String(a.hora || '').localeCompare(String(b.hora || '')));
+        const selectedWeekdayKey = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'][new Date(`${selectedDate}T12:00:00`).getDay()];
+        const weeklyWorkSchedule = storeState.profile?.horario_laboral_confirmado
+            ? (storeState.profile?.horario_semanal?.[selectedWeekdayKey] || [])
+            : [];
 
         const work = (storeState.workSessions || []).filter((w) => matchDate(w.fecha || w.hora_inicio));
         const meals = (storeState.meals || []).filter((m) => matchDate(m.fecha));
@@ -140,7 +145,10 @@ export default function CalendarScreen({ onNavigate }) {
             });
         });
 
-        const caloriesBurned = workouts.reduce((a, w) => a + Number(w.gasto_calorico || 0), 0);
+        const measuredCalories = workouts.filter((w) => w.gasto_calorico != null);
+        const caloriesBurned = measuredCalories.length
+            ? measuredCalories.reduce((sum, workout) => sum + Number(workout.gasto_calorico), 0)
+            : null;
 
         const events = [];
         work.forEach((w) => {
@@ -185,7 +193,7 @@ export default function CalendarScreen({ onNavigate }) {
                 category: 'Entrenamiento',
                 title: w.tipo_entrenamiento || 'Fuerza',
                 details: `${w.duracion_minutos || 0} min${w.tonelaje ? ` · ${w.tonelaje} kg` : ''}`,
-                badge: `${w.gasto_calorico || 0} kcal`,
+                badge: w.gasto_calorico == null ? 'Calorías sin medir' : `${w.gasto_calorico} kcal`,
                 color: '#FB7185',
             });
         });
@@ -215,7 +223,8 @@ export default function CalendarScreen({ onNavigate }) {
             netDayCash: Math.round(workIncome + manualIncome - expenses),
             caloriesIn: Math.round(caloriesIn),
             proteinIn: Math.round(proteinIn),
-            caloriesBurned: Math.round(caloriesBurned),
+            caloriesBurned: caloriesBurned == null ? null : Math.round(caloriesBurned),
+            plannedWorkSchedule: weeklyWorkSchedule,
             events,
         };
     }, [storeState, selectedDate]);
@@ -225,10 +234,14 @@ export default function CalendarScreen({ onNavigate }) {
             Alert.alert('Falta el título', 'Escribe un título para tu cita o reunión.');
             return;
         }
+        if (!newTime) {
+            Alert.alert('Falta la hora', 'Selecciona la hora de la cita o reunión.');
+            return;
+        }
         await addAppointment({
             titulo: newTitle.trim(),
             fecha: selectedDate,
-            hora: newTime.trim() || '10:00',
+            hora: newTime.trim(),
             tipo: newType,
             estado: 'pendiente',
             nota: newNote.trim(),
@@ -236,7 +249,7 @@ export default function CalendarScreen({ onNavigate }) {
         setModalVisible(false);
         setNewTitle('');
         setNewNote('');
-        setNewTime('17:00');
+        setNewTime('');
     };
 
     const handleDeleteAppt = (id) => {
@@ -386,7 +399,7 @@ export default function CalendarScreen({ onNavigate }) {
                             <View style={styles.summaryCol}>
                                 <Text style={styles.summaryLabel}>Entreno</Text>
                                 <Text style={[styles.summaryVal, { color: '#FB7185' }]}>
-                                    {dayData.caloriesBurned}
+                                    {dayData.caloriesBurned == null ? '—' : dayData.caloriesBurned}
                                 </Text>
                             </View>
                             <View style={styles.summaryDivider} />
@@ -404,6 +417,19 @@ export default function CalendarScreen({ onNavigate }) {
                             </View>
                         </View>
                     </View>
+
+                    {dayData.plannedWorkSchedule.length > 0 && (
+                        <View style={[styles.emptyCard, { marginBottom: 18, alignItems: 'stretch' }]}>
+                            <Text style={styles.sectionTitle}>Horario laboral habitual · planificado</Text>
+                            <Text style={[styles.emptyText, { marginBottom: 8 }]}>Estos tramos se consideran ocupados en tus huecos para entrenar.</Text>
+                            {dayData.plannedWorkSchedule.map((range, index) => (
+                                <View key={`planned-work-${index}`} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}>
+                                    <Text style={{ color: '#FAFAFA', fontSize: 13 }}>{range.inicio}–{range.fin}</Text>
+                                    <Text style={{ color: '#38BDF8', fontSize: 12, fontWeight: '700' }}>Ocupado</Text>
+                                </View>
+                            ))}
+                        </View>
+                    )}
 
                     {/* Sección 1: Citas y reuniones con control de estado */}
                     <View style={styles.sectionHeaderRow}>
@@ -559,13 +585,7 @@ export default function CalendarScreen({ onNavigate }) {
                         />
 
                         <Text style={styles.inputLabel}>Hora (HH:MM)</Text>
-                        <TextInput
-                            style={styles.modalInput}
-                            placeholder="17:00"
-                            placeholderTextColor="#52525B"
-                            value={newTime}
-                            onChangeText={setNewTime}
-                        />
+                        <DateTimePickerField style={styles.modalInput} mode="time" value={newTime} onChange={setNewTime} placeholder="Selecciona una hora" />
 
                         <Text style={styles.inputLabel}>Nota (opcional)</Text>
                         <TextInput

@@ -32,8 +32,8 @@ export default function DashboardScreen({ onNavigate }) {
     const [gymRec, setGymRec] = useState(null);
 
     const refreshAssistant = async (state) => {
-        const city = state?.profile?.ciudad || 'Madrid';
-        const w = await fetchWeather(city);
+        const city = state?.profile?.ciudad || '';
+        const w = city ? await fetchWeather(city) : { unavailable: true, reason: 'Ubicación no configurada' };
         setWeatherData(w);
         const g = calculateGymRecommendation(state, w);
         setGymRec(g);
@@ -112,7 +112,7 @@ export default function DashboardScreen({ onNavigate }) {
                 icon: '🏋️‍♂️',
                 tint: 'rgba(251, 113, 133, 0.14)',
                 subtitle: todayMetrics.training.sessionsCount > 0
-                    ? `${todayMetrics.training.caloriesBurned} kcal hoy`
+                    ? (todayMetrics.training.caloriesBurned == null ? `${todayMetrics.training.sessionsCount} sesión(es) · calorías sin medir` : `${todayMetrics.training.caloriesBurned} kcal hoy`)
                     : 'Registrar sesión',
             },
             {
@@ -217,26 +217,17 @@ export default function DashboardScreen({ onNavigate }) {
 
                         <Text style={styles.assistantHeadline}>
                             {gymRec
-                                ? `Hora óptima de gym en ${gymRec.gymName} a las ${gymRec.bestSlot.timeLabel} (${gymRec.bestSlot.crowd}% de afluencia, ${gymRec.bestSlot.crowdLabel.toLowerCase()}). Toca ${gymRec.suggestedMuscle}.`
-                                : 'Calculando tu hueco de entrenamiento óptimo según afluencia, jornada y clima...'}
+                                ? `${gymRec.bestSlot ? `Según el horario confirmado, tienes una franja libre desde las ${gymRec.bestSlot.timeLabel}.` : 'Confirma tu horario laboral para calcular una franja libre.'} La afluencia no está conectada a una fuente verificable. ${gymRec.userRoutine ? `Rutina indicada: ${gymRec.userRoutine}.` : 'No has guardado una rutina personalizada.'}`
+                                : 'Cargando tus horarios y rutinas guardados...'}
                         </Text>
 
-                        {weatherData && gymRec && (
+                        {gymRec && (
                             <View style={styles.assistantPillsRow}>
+                                {!weatherData?.unavailable && weatherData?.temp != null && <View style={styles.assistantSmallPill}><Text style={styles.assistantSmallPillText}>{weatherData.temp}°C {weatherData.icon || ''} {weatherData.city}</Text></View>}
+                                <View style={styles.assistantSmallPill}><Text style={styles.assistantSmallPillText}>Afluencia: sin datos</Text></View>
+                                {gymRec.bestSlot && <View style={styles.assistantSmallPill}><Text style={styles.assistantSmallPillText}>🏋️ {gymRec.bestSlot.timeLabel}</Text></View>}
                                 <View style={styles.assistantSmallPill}>
-                                    <Text style={styles.assistantSmallPillText}>
-                                        {weatherData.temp}°C {weatherData.icon} {weatherData.city}
-                                    </Text>
-                                </View>
-                                <View style={styles.assistantSmallPill}>
-                                    <Text style={styles.assistantSmallPillText}>
-                                        🏋️‍♂️ {gymRec.bestSlot.timeLabel} ({gymRec.bestSlot.crowd}%)
-                                    </Text>
-                                </View>
-                                <View style={styles.assistantSmallPill}>
-                                    <Text style={styles.assistantSmallPillText}>
-                                        🎯 {gymRec.suggestedMuscle.split('/')[0].trim()}
-                                    </Text>
+                                    <Text style={styles.assistantSmallPillText}>🎯 {gymRec.userRoutine ? 'Rutina guardada' : 'Sin rutina guardada'}</Text>
                                 </View>
                             </View>
                         )}
