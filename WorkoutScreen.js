@@ -14,9 +14,13 @@ import {
     getStoreState,
     subscribeStore,
     addWorkoutRecord,
+    deleteWorkoutRecord,
     addUserExercise,
+    deleteUserExercise,
     addWorkoutRoutine,
+    deleteWorkoutRoutine,
 } from './dataStore';
+import { confirmDestructiveAction } from './confirmAction';
 
 const DEFAULT_EXERCISES = [
     { id: 'ex-1', nombre: 'Press de banca plano', grupo_muscular: 'Pecho', descanso_segundos: 120 },
@@ -59,7 +63,7 @@ export default function WorkoutScreen({ onNavigate }) {
 
     useEffect(() => {
         let mounted = true;
-        getStoreState(true).then((s) => {
+        getStoreState().then((s) => {
             if (mounted) {
                 setWorkoutHistory(s.workouts || []);
                 setUserExercises(s.exercises || []);
@@ -310,6 +314,21 @@ export default function WorkoutScreen({ onNavigate }) {
         })));
     };
 
+    const handleDeleteRoutine = (routine) => {
+        confirmDestructiveAction('Eliminar rutina', `¿Quieres eliminar la rutina «${routine.nombre}»?`, () => deleteWorkoutRoutine(routine.id));
+    };
+
+    const handleDeleteExercise = (exercise) => {
+        confirmDestructiveAction('Eliminar ejercicio', `¿Quieres eliminar «${exercise.nombre}» de tus ejercicios? Las sesiones y rutinas guardadas conservan su propio historial.`, () => deleteUserExercise(exercise.id));
+    };
+
+    const handleDeleteWorkout = (workout) => {
+        confirmDestructiveAction('Eliminar entrenamiento', '¿Quieres borrar este entrenamiento y sus series guardadas?', async () => {
+            await deleteWorkoutRecord(workout.id);
+            setSelectedSession(null);
+        });
+    };
+
     const handleFinishWorkout = async () => {
         if (stats.completedSets === 0) {
             Alert.alert('Sin series marcadas', 'Marca al menos una serie completada antes de guardar.');
@@ -558,13 +577,16 @@ export default function WorkoutScreen({ onNavigate }) {
                     {routines.length === 0 ? (
                         <View style={styles.emptyCard}><Text style={styles.emptyText}>Aún no tienes rutinas guardadas.</Text></View>
                     ) : routines.map((routine) => (
-                        <TouchableOpacity key={routine.id} style={styles.historyCard} onPress={() => handleLoadRoutine(routine)}>
-                            <View style={{ flex: 1 }}>
+                        <View key={routine.id} style={styles.historyCard}>
+                            <TouchableOpacity style={{ flex: 1 }} onPress={() => handleLoadRoutine(routine)}>
                                 <Text style={styles.historyType}>{routine.nombre}</Text>
                                 <Text style={styles.historyMeta}>{(routine.dias || []).join(', ') || 'Sin días asignados'} · {(routine.ejercicios || []).length} ejercicios</Text>
-                            </View>
+                            </TouchableOpacity>
+                            <TouchableOpacity onPress={() => handleDeleteRoutine(routine)} style={styles.deleteOwnItemBtn} accessibilityLabel={`Eliminar rutina ${routine.nombre}`}>
+                                <Text style={styles.deleteOwnItemText}>×</Text>
+                            </TouchableOpacity>
                             <Text style={styles.historyVol}>Cargar ›</Text>
-                        </TouchableOpacity>
+                        </View>
                     ))}
 
                     {/* Historial */}
@@ -575,31 +597,23 @@ export default function WorkoutScreen({ onNavigate }) {
                             <Text style={styles.emptyText}>Sin entrenamientos guardados todavía.</Text>
                         </View>
                     ) : (
-                        workoutHistory.slice(0, 12).map((w) => (
-                            <TouchableOpacity
-                                key={w.id}
-                                style={styles.historyCard}
-                                activeOpacity={0.75}
-                                onPress={() => setSelectedSession(w)}
-                            >
-                                <View style={{ flex: 1, paddingRight: 10 }}>
-                                    <Text style={styles.historyType}>
-                                        {w.tipo_entrenamiento || 'Fuerza'}
-                                    </Text>
+                        workoutHistory.map((w) => (
+                            <View key={w.id} style={styles.historyCard}>
+                                <TouchableOpacity style={{ flex: 1, paddingRight: 10 }} activeOpacity={0.75} onPress={() => setSelectedSession(w)}>
+                                    <Text style={styles.historyType}>{w.tipo_entrenamiento || 'Fuerza'}</Text>
                                     <Text style={styles.historyMeta}>
                                         {w.fecha} · {w.hora_inicio ? `${w.hora_inicio} · ` : ''}{w.duracion_minutos} min
-                                        {Array.isArray(w.ejercicios_detalle) && w.ejercicios_detalle.length > 0
-                                            ? ` · ${w.ejercicios_detalle.length} ej.`
-                                            : ''}
+                                        {Array.isArray(w.ejercicios_detalle) && w.ejercicios_detalle.length > 0 ? ` · ${w.ejercicios_detalle.length} ej.` : ''}
                                     </Text>
-                                </View>
-                                <View style={{ alignItems: 'flex-end' }}>
+                                </TouchableOpacity>
+                                <View style={{ alignItems: 'flex-end', gap: 5 }}>
                                     <Text style={styles.historyKcal}>{w.gasto_calorico == null ? 'Calorías sin medir' : `+${w.gasto_calorico} kcal`}</Text>
-                                    <Text style={styles.historyVol}>
-                                        {w.tonelaje ? `${w.tonelaje} kg · ` : ''}Ver detalle ›
-                                    </Text>
+                                    <Text style={styles.historyVol}>{w.tonelaje ? `${w.tonelaje} kg` : ''}</Text>
+                                    <TouchableOpacity onPress={() => handleDeleteWorkout(w)} style={styles.deleteOwnItemBtn} accessibilityLabel="Eliminar entrenamiento">
+                                        <Text style={styles.deleteOwnItemText}>×</Text>
+                                    </TouchableOpacity>
                                 </View>
-                            </TouchableOpacity>
+                            </View>
                         ))
                     )}
                 </View>
@@ -621,17 +635,18 @@ export default function WorkoutScreen({ onNavigate }) {
                         <Text style={styles.modalTitle}>{routineSelectionMode ? 'Añadir a la rutina' : 'Añadir ejercicio al entrenamiento'}</Text>
                         <ScrollView style={{ maxHeight: 320 }}>
                             {[...DEFAULT_EXERCISES, ...userExercises].map((item) => (
-                                <TouchableOpacity
-                                    key={item.id}
-                                    style={styles.exSelectRow}
-                                    onPress={() => handleSelectExercise(item)}
-                                >
-                                    <View>
+                                <View key={item.id} style={styles.exSelectRow}>
+                                    <TouchableOpacity style={{ flex: 1 }} onPress={() => handleSelectExercise(item)}>
                                         <Text style={styles.exSelectName}>{item.nombre}</Text>
                                         <Text style={styles.exSelectGroup}>{item.grupo_muscular || 'Grupo no indicado'}</Text>
-                                    </View>
+                                    </TouchableOpacity>
                                     <Text style={styles.exSelectRest}>{item.descanso_segundos}s</Text>
-                                </TouchableOpacity>
+                                    {userExercises.some((exercise) => exercise.id === item.id) && (
+                                        <TouchableOpacity onPress={() => handleDeleteExercise(item)} style={styles.deleteOwnItemBtn} accessibilityLabel={`Eliminar ejercicio ${item.nombre}`}>
+                                            <Text style={styles.deleteOwnItemText}>×</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                </View>
                             ))}
                         </ScrollView>
                         <Text style={styles.exerciseLabel}>Crear ejercicio propio</Text>
@@ -929,6 +944,8 @@ const styles = StyleSheet.create({
     historyMeta: { color: '#71717A', fontSize: 12, marginTop: 2 },
     historyKcal: { color: '#F59E0B', fontSize: 14, fontWeight: '700' },
     historyVol: { color: '#A1A1AA', fontSize: 11, marginTop: 2 },
+    deleteOwnItemBtn: { minWidth: 28, height: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(251,113,133,0.12)', borderRadius: 8, marginLeft: 8 },
+    deleteOwnItemText: { color: '#FB7185', fontSize: 21, fontWeight: '700', lineHeight: 24 },
     emptyCard: {
         backgroundColor: '#111114',
         borderRadius: 16,

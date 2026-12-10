@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Modal, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { createElement, useState } from 'react';
+import { Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 
 const pad = (value) => String(value).padStart(2, '0');
@@ -60,16 +60,24 @@ export default function DateTimePickerField({ mode = 'date', value = '', onChang
         : formatDateForDisplay(value);
 
     if (Platform.OS === 'web') {
-        return (
-            <TextInput
-                style={style}
-                type={mode === 'date' ? 'date' : 'time'}
-                value={value || ''}
-                onChangeText={onChange}
-                placeholder={placeholder || (mode === 'date' ? 'Selecciona una fecha' : 'Selecciona una hora')}
-                accessibilityLabel={accessibilityLabel}
-            />
-        );
+        // react-native-web TextInput intentionally maps its type from
+        // keyboardType/inputMode and drops an arbitrary `type="date|time"`.
+        // Render a real HTML input so mobile browsers show their native picker.
+        const flattenedStyle = StyleSheet.flatten(style) || {};
+        return createElement('input', {
+            type: mode === 'date' ? 'date' : 'time',
+            value: value || '',
+            onChange: (event) => onChange(event.target.value),
+            placeholder: placeholder || (mode === 'date' ? 'Selecciona una fecha' : 'Selecciona una hora'),
+            'aria-label': accessibilityLabel,
+            style: {
+                ...flattenedStyle,
+                boxSizing: 'border-box',
+                colorScheme: 'dark',
+                fontFamily: 'inherit',
+                minWidth: 0,
+            },
+        });
     }
 
     return (

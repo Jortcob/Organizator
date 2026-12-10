@@ -16,8 +16,14 @@ import {
     addAppointment,
     updateAppointmentStatus,
     deleteAppointment,
+    deleteWorkSession,
+    deleteMealRecord,
+    deleteWorkoutRecord,
+    deleteTransaction,
+    hasWorkSessionEnded,
 } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
+import { confirmDestructiveAction } from './confirmAction';
 
 const WEEKDAYS = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
 
@@ -44,7 +50,7 @@ export default function CalendarScreen({ onNavigate }) {
 
     useEffect(() => {
         let mounted = true;
-        getStoreState(true).then((s) => {
+        getStoreState().then((s) => {
             if (mounted) setStoreState({ ...s });
         });
         const unsub = subscribeStore((s) => {
@@ -120,6 +126,7 @@ export default function CalendarScreen({ onNavigate }) {
         let workHours = 0;
         let workIncome = 0;
         work.forEach((w) => {
+            if (!hasWorkSessionEnded(w)) return;
             if (w.horas_ordinarias !== undefined || w.horas_extra !== undefined) {
                 workHours += (Number(w.horas_ordinarias) || 0) + (Number(w.horas_extra) || 0);
             } else if (w.hora_inicio && w.hora_fin) {
@@ -152,6 +159,7 @@ export default function CalendarScreen({ onNavigate }) {
 
         const events = [];
         work.forEach((w) => {
+            const completed = hasWorkSessionEnded(w);
             const timeStr = w.turno1_inicio
                 ? w.turno1_inicio
                 : (w.hora_inicio ? new Date(w.hora_inicio).toTimeString().slice(0, 5) : '09:00');
@@ -162,11 +170,13 @@ export default function CalendarScreen({ onNavigate }) {
                     : '0.0');
             events.push({
                 id: `w-${w.id}`,
+                recordType: 'work',
+                recordId: w.id,
                 time: timeStr,
-                category: w.jornada_partida ? 'Jornada partida' : 'Trabajo',
-                title: w.nota ? `Jornada · ${w.nota}` : 'Jornada laboral',
+                category: completed ? (w.jornada_partida ? 'Jornada partida' : 'Trabajo') : 'Jornada pendiente',
+                title: w.nota ? `Jornada · ${w.nota}` : completed ? 'Jornada laboral' : 'Jornada planificada',
                 details: `${hrs} h (${w.precio_hora} €/h)${Number(w.horas_extra) > 0 ? ` · +${w.horas_extra}h extra` : ''}`,
-                badge: `+${Number(w.ingreso_generado || 0).toFixed(0)} €`,
+                badge: completed ? `+${Number(w.ingreso_generado || 0).toFixed(0)} €` : `Pendiente · ${Number(w.ingreso_generado || 0).toFixed(0)} €`,
                 color: '#38BDF8',
             });
         });
@@ -177,6 +187,8 @@ export default function CalendarScreen({ onNavigate }) {
             const p = list.reduce((a, f) => a + Number(f.proteina || 0), 0);
             events.push({
                 id: `m-${m.id}`,
+                recordType: 'meal',
+                recordId: m.id,
                 time: String(m.hora || '14:00').slice(0, 5),
                 category: 'Dieta',
                 title: m.nombre_personalizado || 'Comida',
@@ -189,6 +201,8 @@ export default function CalendarScreen({ onNavigate }) {
         workouts.forEach((w) => {
             events.push({
                 id: `wko-${w.id}`,
+                recordType: 'workout',
+                recordId: w.id,
                 time: String(w.hora_inicio || '18:00').slice(0, 5),
                 category: 'Entrenamiento',
                 title: w.tipo_entrenamiento || 'Fuerza',
@@ -205,6 +219,8 @@ export default function CalendarScreen({ onNavigate }) {
             const isGasto = tx.tipo?.toLowerCase() === 'gasto';
             events.push({
                 id: `tx-${tx.id}`,
+                recordType: 'transaction',
+                recordId: tx.id,
                 time: timeStr,
                 category: 'Economía',
                 title: tx.categoria || (isGasto ? 'Gasto' : 'Ingreso'),
@@ -253,10 +269,18 @@ export default function CalendarScreen({ onNavigate }) {
     };
 
     const handleDeleteAppt = (id) => {
-        Alert.alert('Eliminar cita', '¿Quieres borrar esta cita de tu agenda?', [
-            { text: 'Cancelar', style: 'cancel' },
-            { text: 'Eliminar', style: 'destructive', onPress: () => deleteAppointment(id) },
-        ]);
+        confirmDestructiveAction('Eliminar cita', '¿Quieres borrar esta cita de tu agenda?', () => deleteAppointment(id));
+    };
+
+    const handleDeleteEvent = (event) => {
+        const deleteByType = {
+            work: deleteWorkSession,
+            meal: deleteMealRecord,
+            workout: deleteWorkoutRecord,
+            transaction: deleteTransaction,
+        };
+        const remove = deleteByType[event.recordType];
+        if (remove) confirmDestructiveAction('Eliminar registro', `¿Quieres borrar «${event.title}» de este día?`, () => remove(event.recordId));
     };
 
     const selectedDateLabel = useMemo(() => {
@@ -533,6 +557,9 @@ export default function CalendarScreen({ onNavigate }) {
                                             </View>
                                         </View>
                                         <Text style={styles.eventTime}>{ev.time}</Text>
+                                        <TouchableOpacity onPress={() => handleDeleteEvent(ev)} style={{ marginLeft: 10 }} accessibilityLabel={`Eliminar ${ev.title}`}>
+                                            <Text style={styles.deleteText}>✕</Text>
+                                        </TouchableOpacity>
                                     </View>
                                     <Text style={styles.eventTitle}>{ev.title}</Text>
                                     {ev.details ? (

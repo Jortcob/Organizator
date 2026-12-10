@@ -15,8 +15,12 @@ import {
     subscribeStore,
     addWorkSession,
     deleteWorkSession,
+    updateProfileAndGoals,
+    hasWorkSessionEnded,
 } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
+import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
+import { confirmDestructiveAction } from './confirmAction';
 
 function parseHHMMToMinutes(hhmm) {
     if (!hhmm || !String(hhmm).includes(':')) return null;
@@ -52,6 +56,9 @@ export default function WorkScreen({ onNavigate }) {
 
     // Modal completo de jornada
     const [manualModalVisible, setManualModalVisible] = useState(false);
+    const [fixedScheduleModalVisible, setFixedScheduleModalVisible] = useState(false);
+    const [weeklySchedule, setWeeklySchedule] = useState({});
+    const [scheduleSaving, setScheduleSaving] = useState(false);
     const [manualDate, setManualDate] = useState(todayDefault);
     const [isSplitShift, setIsSplitShift] = useState(false);
     const [t1Start, setT1Start] = useState('');
@@ -66,12 +73,87 @@ export default function WorkScreen({ onNavigate }) {
 
     const timerRef = useRef(null);
 
+    const applyWeeklyScheduleToDate = (dateStr, schedule = weeklySchedule) => {
+        const selectedDate = new Date(`${dateStr}T12:00:00`);
+        const dayKey = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'][selectedDate.getDay()];
+        const ranges = Array.isArray(schedule?.[dayKey]) ? schedule[dayKey] : [];
+        setT1Start(ranges[0]?.inicio || '');
+        setT1End(ranges[0]?.fin || '');
+        setIsSplitShift(ranges.length > 1);
+        setT2Start(ranges[1]?.inicio || '');
+        setT2End(ranges[1]?.fin || '');
+    };
+
+    const selectManualDate = (dateStr) => {
+        setManualDate(dateStr);
+        applyWeeklyScheduleToDate(dateStr);
+    };
+
+    const cancelWeeklyScheduleEdit = async () => {
+        const state = await getStoreState();
+        setWeeklySchedule(getWeeklySchedule(state?.profile || {}));
+        setFixedScheduleModalVisible(false);
+    };
+
+    const useWeekdayScheduleExample = () => {
+        const schedule = {
+            lunes: [{ inicio: '08:00', fin: '15:00' }],
+            martes: [{ inicio: '08:00', fin: '15:00' }, { inicio: '16:00', fin: '18:00' }],
+            miercoles: [{ inicio: '08:00', fin: '15:00' }],
+            jueves: [{ inicio: '08:00', fin: '15:00' }, { inicio: '16:00', fin: '19:00' }],
+            viernes: [{ inicio: '08:00', fin: '15:00' }],
+        };
+        setWeeklySchedule(schedule);
+    };
+
+    const saveWeeklySchedule = async () => {
+        if (!isWeeklyScheduleValid(weeklySchedule)) {
+            Alert.alert('Revisa el horario', 'Completa al menos un día y asegúrate de que cada hora de fin sea posterior a la de inicio.');
+            return;
+        }
+        const regularRate = Number(String(manualRate).replace(',', '.'));
+        const overtimeRate = Number(String(extraRateInput).replace(',', '.')) || regularRate;
+        if (!Number.isFinite(regularRate) || regularRate <= 0) {
+            Alert.alert('Tarifa requerida', 'Introduce un precio normal por hora mayor que cero.');
+            return;
+        }
+        const activeRanges = Object.values(weeklySchedule).flat();
+        const firstRange = activeRanges[0] || {};
+        const splitRanges = Object.values(weeklySchedule).find((ranges) => ranges.length > 1) || [];
+        try {
+            setScheduleSaving(true);
+            await updateProfileAndGoals({
+                horario_semanal: weeklySchedule,
+                horario_laboral_inicio: firstRange.inicio || '',
+                horario_laboral_fin: firstRange.fin || '',
+                horario_laboral_confirmado: true,
+                jornada_partida: Object.values(weeklySchedule).some((ranges) => ranges.length > 1),
+                horario_turno2_inicio: splitRanges[1]?.inicio || '',
+                horario_turno2_fin: splitRanges[1]?.fin || '',
+                dias_laborables: WEEKDAYS.filter(([day]) => (weeklySchedule[day] || []).length).map(([, label]) => label).join(', '),
+                precio_hora: regularRate,
+                precio_hora_extra: overtimeRate,
+            });
+            setManualRate(String(regularRate));
+            setExtraRateInput(String(overtimeRate));
+            setHourlyRate(String(regularRate));
+            setFixedScheduleModalVisible(false);
+            Alert.alert('Horario guardado', 'Las horas y tarifas habituales se cargarán al registrar una jornada.');
+        } catch (error) {
+            Alert.alert('No se pudo guardar', error.message);
+        } finally {
+            setScheduleSaving(false);
+        }
+    };
+
     useEffect(() => {
         let mounted = true;
-        getStoreState(true).then((s) => {
+        getStoreState().then((s) => {
             if (mounted) {
                 setSessions(s.workSessions || []);
                 const p = s.profile || {};
+                const loadedSchedule = getWeeklySchedule(p);
+                setWeeklySchedule(loadedSchedule);
                 if (Number(p.precio_hora) > 0) {
                     setHourlyRate(String(p.precio_hora));
                     setManualRate(String(p.precio_hora));
@@ -80,7 +162,7 @@ export default function WorkScreen({ onNavigate }) {
                     setExtraRateInput(String(p.precio_hora_extra));
                 }
                 const weekDayKey = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'][new Date().getDay()];
-                const todaySchedule = p.horario_semanal?.[weekDayKey] || [];
+                const todaySchedule = loadedSchedule[weekDayKey] || [];
                 if (todaySchedule[0]?.inicio) setT1Start(todaySchedule[0].inicio);
                 else if (p.horario_laboral_inicio) setT1Start(p.horario_laboral_inicio);
                 if (todaySchedule[0]?.fin) setT1End(todaySchedule[0].fin);
@@ -188,9 +270,11 @@ export default function WorkScreen({ onNavigate }) {
             const breakMins = Math.round(breakSeconds / 60);
             const tStartStr = `${String(startTime.getHours()).padStart(2, '0')}:${String(startTime.getMinutes()).padStart(2, '0')}`;
             const tEndStr = `${String(endTime.getHours()).padStart(2, '0')}:${String(endTime.getMinutes()).padStart(2, '0')}`;
+            const localDate = `${startTime.getFullYear()}-${String(startTime.getMonth() + 1).padStart(2, '0')}-${String(startTime.getDate()).padStart(2, '0')}`;
 
+            await updateProfileAndGoals({ precio_hora: rate });
             await addWorkSession({
-                fecha: startTime.toISOString().split('T')[0],
+                fecha: localDate,
                 hora_inicio: startTime.toISOString(),
                 hora_fin: endTime.toISOString(),
                 jornada_partida: false,
@@ -256,6 +340,8 @@ export default function WorkScreen({ onNavigate }) {
             setSaving(true);
             const dateStr = manualDate.trim() || todayDefault;
             const endTimeStr = isSplitShift ? t2End.trim() : t1End.trim();
+            const overtimeRate = parseFloat(extraRateInput) || rate;
+            await updateProfileAndGoals({ precio_hora: rate, precio_hora_extra: overtimeRate });
             await addWorkSession({
                 fecha: dateStr,
                 hora_inicio: `${dateStr}T${t1Start.trim()}:00`,
@@ -269,12 +355,13 @@ export default function WorkScreen({ onNavigate }) {
                 horas_ordinarias: manualPreview.ordinaryHours,
                 horas_extra: manualPreview.extraHours,
                 precio_hora: rate,
-                precio_hora_extra: parseFloat(extraRateInput) || rate,
+                precio_hora_extra: overtimeRate,
                 ingreso_generado: manualPreview.totalPay,
                 nota: manualNote.trim(),
             });
 
             setManualModalVisible(false);
+            setHourlyRate(String(rate));
             setManualNote('');
             setExtraHoursInput('0');
             Alert.alert(
@@ -289,10 +376,7 @@ export default function WorkScreen({ onNavigate }) {
     };
 
     const handleDelete = (id) => {
-        Alert.alert('Eliminar registro', '¿Quieres borrar esta jornada?', [
-            { text: 'Cancelar', style: 'cancel' },
-            { text: 'Eliminar', style: 'destructive', onPress: () => deleteWorkSession(id) },
-        ]);
+        confirmDestructiveAction('Eliminar registro', '¿Quieres borrar esta jornada?', () => deleteWorkSession(id));
     };
 
     const todayStr = new Date().toISOString().split('T')[0];
@@ -301,15 +385,16 @@ export default function WorkScreen({ onNavigate }) {
     const yesterdayStr = yesterdayDate.toISOString().split('T')[0];
 
     const todaySessions = sessions.filter((s) => (s.fecha || '').startsWith(todayStr));
-    const todayHours = todaySessions.reduce((acc, s) => {
+    const completedTodaySessions = todaySessions.filter((session) => hasWorkSessionEnded(session));
+    const todayHours = completedTodaySessions.reduce((acc, s) => {
         if (s.horas_ordinarias !== undefined || s.horas_extra !== undefined) {
             return acc + (Number(s.horas_ordinarias) || 0) + (Number(s.horas_extra) || 0);
         }
         const diff = new Date(s.hora_fin) - new Date(s.hora_inicio);
         return acc + Math.max(0, diff / 3600000);
     }, 0);
-    const todayBreaks = todaySessions.reduce((acc, s) => acc + (Number(s.descanso_minutos) || 0), 0);
-    const todayIncome = todaySessions.reduce((acc, s) => acc + (Number(s.ingreso_generado) || 0), 0);
+    const todayBreaks = completedTodaySessions.reduce((acc, s) => acc + (Number(s.descanso_minutos) || 0), 0);
+    const todayIncome = completedTodaySessions.reduce((acc, s) => acc + (Number(s.ingreso_generado) || 0), 0);
 
     return (
         <View style={styles.container}>
@@ -331,7 +416,7 @@ export default function WorkScreen({ onNavigate }) {
                         <TouchableOpacity
                             style={styles.manualBtn}
                             onPress={() => {
-                                setManualDate(todayStr);
+                                selectManualDate(todayStr);
                                 setManualRate(hourlyRate || '45');
                                 setManualModalVisible(true);
                             }}
@@ -344,6 +429,9 @@ export default function WorkScreen({ onNavigate }) {
                     <Text style={styles.subtitle}>
                         Fichaje en vivo con pausas, o registro completo de jornada partida, descansos y horas extra.
                     </Text>
+                    <TouchableOpacity style={styles.fixedScheduleButton} onPress={() => setFixedScheduleModalVisible(true)}>
+                        <Text style={styles.fixedScheduleButtonText}>⚙️ Configurar horario fijo semanal</Text>
+                    </TouchableOpacity>
 
                     {/* Resumen de hoy */}
                     <View style={styles.kpiCard}>
@@ -473,7 +561,8 @@ export default function WorkScreen({ onNavigate }) {
                             <Text style={styles.emptyText}>No hay jornadas registradas todavía.</Text>
                         </View>
                     ) : (
-                        sessions.slice(0, 12).map((item) => {
+                        sessions.map((item) => {
+                            const completed = hasWorkSessionEnded(item);
                             const netHrs = (item.horas_ordinarias !== undefined || item.horas_extra !== undefined)
                                 ? (Number(item.horas_ordinarias) || 0) + (Number(item.horas_extra) || 0)
                                 : Math.max(0, (new Date(item.hora_fin) - new Date(item.hora_inicio)) / 3600000);
@@ -519,8 +608,8 @@ export default function WorkScreen({ onNavigate }) {
                                         ) : null}
                                     </View>
                                     <View style={styles.sessionRight}>
-                                        <Text style={styles.sessionIncome}>
-                                            +{Number(item.ingreso_generado || 0).toFixed(2)} €
+                                        <Text style={[styles.sessionIncome, !completed && styles.pendingIncome]}>
+                                            {completed ? `+${Number(item.ingreso_generado || 0).toFixed(2)} €` : `Pendiente · ${Number(item.ingreso_generado || 0).toFixed(2)} €`}
                                         </Text>
                                         <TouchableOpacity
                                             style={styles.deleteBtn}
@@ -555,7 +644,7 @@ export default function WorkScreen({ onNavigate }) {
                             <View style={styles.dateRow}>
                                 <TouchableOpacity
                                     style={[styles.smallChip, manualDate === todayStr && styles.smallChipActive]}
-                                    onPress={() => setManualDate(todayStr)}
+                                    onPress={() => selectManualDate(todayStr)}
                                 >
                                     <Text style={[styles.smallChipText, manualDate === todayStr && styles.smallChipTextActive]}>
                                         Hoy
@@ -563,13 +652,13 @@ export default function WorkScreen({ onNavigate }) {
                                 </TouchableOpacity>
                                 <TouchableOpacity
                                     style={[styles.smallChip, manualDate === yesterdayStr && styles.smallChipActive]}
-                                    onPress={() => setManualDate(yesterdayStr)}
+                                    onPress={() => selectManualDate(yesterdayStr)}
                                 >
                                     <Text style={[styles.smallChipText, manualDate === yesterdayStr && styles.smallChipTextActive]}>
                                         Ayer
                                     </Text>
                                 </TouchableOpacity>
-                                <DateTimePickerField style={styles.dateInput} mode="date" value={manualDate} onChange={setManualDate} />
+                                <DateTimePickerField style={styles.dateInput} mode="date" value={manualDate} onChange={selectManualDate} />
                             </View>
 
                             {/* Tipo de jornada */}
@@ -613,7 +702,7 @@ export default function WorkScreen({ onNavigate }) {
                                 </>
                             )}
 
-                            {/* Descanso y Tarifa normal */}
+                            {/* Descanso y tarifa que se aplicará a los ingresos */}
                             <View style={styles.twoCol}>
                                 <View style={{ flex: 1 }}>
                                     <Text style={styles.inputLabel}>Descanso (min)</Text>
@@ -627,7 +716,7 @@ export default function WorkScreen({ onNavigate }) {
                                     />
                                 </View>
                                 <View style={{ flex: 1 }}>
-                                    <Text style={styles.inputLabel}>Tarifa normal (€/h)</Text>
+                                    <Text style={styles.inputLabel}>Precio por hora (se suma a ingresos)</Text>
                                     <TextInput
                                         style={styles.modalInput}
                                         keyboardType="numeric"
@@ -702,6 +791,49 @@ export default function WorkScreen({ onNavigate }) {
                     </View>
                 </View>
             </Modal>
+
+            <Modal
+                visible={fixedScheduleModalVisible}
+                transparent
+                animationType="slide"
+                onRequestClose={() => setFixedScheduleModalVisible(false)}
+            >
+                <View style={styles.modalOverlay}>
+                    <View style={styles.modalCard}>
+                        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                            <Text style={styles.modalTitle}>Horario fijo semanal</Text>
+                            <Text style={styles.modalSub}>Guárdalo una vez. Al registrar una jornada, se cargarán las horas y tarifas habituales según la fecha.</Text>
+                            <TouchableOpacity style={styles.scheduleExampleButton} onPress={useWeekdayScheduleExample}>
+                                <Text style={styles.scheduleExampleText}>Usar ejemplo: L–V 08–15, M 16–18, J 16–19</Text>
+                            </TouchableOpacity>
+                            <WeeklyScheduleEditor value={weeklySchedule} onChange={setWeeklySchedule} inputStyle={styles.modalInput} />
+                            <Text style={styles.scheduleRatesTitle}>Tarifas habituales</Text>
+                            <View style={styles.twoCol}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.inputLabel}>Precio normal (€/h)</Text>
+                                    <TextInput style={styles.modalInput} keyboardType="decimal-pad" value={manualRate} onChangeText={setManualRate} placeholder="Ej. 15" placeholderTextColor="#52525B" />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.inputLabel}>Precio extra (€/h)</Text>
+                                    <TextInput style={styles.modalInput} keyboardType="decimal-pad" value={extraRateInput} onChangeText={setExtraRateInput} placeholder="Igual que normal" placeholderTextColor="#52525B" />
+                                </View>
+                            </View>
+                            <View style={styles.modalActions}>
+                                <TouchableOpacity style={styles.modalCancelBtn} onPress={cancelWeeklyScheduleEdit}>
+                                    <Text style={styles.modalCancelText}>Cancelar</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    style={styles.modalConfirmBtn}
+                                    onPress={saveWeeklySchedule}
+                                    disabled={scheduleSaving || !isWeeklyScheduleValid(weeklySchedule)}
+                                >
+                                    {scheduleSaving ? <ActivityIndicator color="#000" /> : <Text style={styles.modalConfirmText}>Guardar horario</Text>}
+                                </TouchableOpacity>
+                            </View>
+                        </ScrollView>
+                    </View>
+                </View>
+            </Modal>
         </View>
     );
 }
@@ -729,6 +861,11 @@ const styles = StyleSheet.create({
     manualBtnText: { color: '#38BDF8', fontSize: 12, fontWeight: '600' },
     title: { color: '#FAFAFA', fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
     subtitle: { color: '#A1A1AA', fontSize: 13, marginTop: 4, marginBottom: 18, lineHeight: 18 },
+    fixedScheduleButton: { backgroundColor: '#111114', borderWidth: 1, borderColor: '#27272E', borderRadius: 12, padding: 12, marginTop: -8, marginBottom: 18 },
+    fixedScheduleButtonText: { color: '#38BDF8', fontSize: 13, fontWeight: '700', textAlign: 'center' },
+    scheduleExampleButton: { backgroundColor: 'rgba(56, 189, 248, 0.12)', borderWidth: 1, borderColor: 'rgba(56, 189, 248, 0.35)', borderRadius: 10, padding: 10, marginBottom: 12 },
+    scheduleExampleText: { color: '#7DD3FC', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+    scheduleRatesTitle: { color: '#FAFAFA', fontSize: 14, fontWeight: '700', marginTop: 10, marginBottom: 10 },
     kpiCard: {
         flexDirection: 'row',
         backgroundColor: '#111114',
@@ -861,6 +998,7 @@ const styles = StyleSheet.create({
     sessionNote: { color: '#A1A1AA', fontSize: 12, marginTop: 3 },
     sessionRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     sessionIncome: { color: '#34D399', fontSize: 15, fontWeight: '700' },
+    pendingIncome: { color: '#F59E0B' },
     deleteBtn: { padding: 4 },
     deleteText: { color: '#52525B', fontSize: 14, fontWeight: '700' },
     emptyCard: {

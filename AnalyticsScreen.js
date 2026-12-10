@@ -36,7 +36,7 @@ export default function AnalyticsScreen() {
 
     useEffect(() => {
         let mounted = true;
-        getStoreState(true).then((s) => {
+        getStoreState().then((s) => {
             if (mounted) setStoreState(s);
         });
         const unsub = subscribeStore((s) => {

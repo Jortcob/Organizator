@@ -1,5 +1,6 @@
 // Motor de asistente y consultas verificables para Organizator.
 // Integra clima Open-Meteo y proveedores de IA configurados por cada usuario.
+import { hasWorkSessionEnded } from './dataStore';
 
 const CITIES_COORDINATES = {
     'madrid': { lat: 40.4168, lon: -3.7038, name: 'Madrid' },
@@ -209,7 +210,7 @@ export function extractUserHabits(storeState) {
     const suggestedMuscle = String(profile.rutina_detalle || '').trim() || null;
 
     // Jornadas
-    const todayWork = workSessions.filter((w) => (w.fecha || '').startsWith(todayStr));
+    const todayWork = workSessions.filter((w) => (w.fecha || '').startsWith(todayStr) && hasWorkSessionEnded(w));
     let todayWorkHrs = 0;
     todayWork.forEach((w) => {
         if (w.horas_ordinarias !== undefined || w.horas_extra !== undefined) {
@@ -456,7 +457,7 @@ export async function readNutritionLabelImage(imageBase64, mimeType = 'image/jpe
     const apiKey = (storeState?.profile?.ai_api_key || (providerId === 'gemini' ? storeState?.profile?.gemini_api_key : '') || '').trim();
     if (!apiKey) throw new Error(`Configura tu clave API de ${provider.label} para leer la etiqueta. También puedes introducir los valores manualmente.`);
 
-    const instruction = 'Lee únicamente el texto visible de la etiqueta nutricional. No completes valores que no se vean; usa null cuando falte o no se lea. Devuelve solo JSON válido con este formato: {"name":string|null,"basis":"per_100g"|"per_serving"|"unknown","serving_grams":number|null,"kcal":number|null,"protein_g":number|null,"carbohydrates_g":number|null,"fat_g":number|null}. Si aparecen valores por 100 g, usa basis per_100g. Si aparecen por ración, incluye el peso de la ración solo cuando esté impreso. Usa kcal, no kJ, únicamente cuando la etiqueta muestre la equivalencia o el valor kcal.';
+    const instruction = 'Transcribe la tabla nutricional visible con cuidado. En etiquetas europeas suele haber columnas por 100 g y por ración: prioriza siempre la columna por 100 g. No mezcles columnas. Devuelve solo JSON válido con este formato: {"name":string|null,"basis":"per_100g"|"per_serving"|"unknown","serving_grams":number|null,"kcal":number|null,"protein_g":number|null,"carbohydrates_g":number|null,"fat_g":number|null}. Usa basis per_100g si leíste la columna por 100 g. Si solo hay valores por ración, usa per_serving e incluye serving_grams solo si está impreso. Si solo aparece energía en kJ, conviértela a kcal dividiendo entre 4.184. Devuelve null si un valor no se ve con claridad; nunca lo adivines. Los números deben ser numéricos, usando punto decimal.';
     const headers = { 'Content-Type': 'application/json' };
     let url = provider.endpoint;
     let body;
@@ -487,9 +488,21 @@ export async function readNutritionLabelImage(imageBase64, mimeType = 'image/jpe
     const match = String(text || '').match(/\{[\s\S]*\}/);
     if (!match) throw new Error('No pude leer una respuesta estructurada de la etiqueta. Introduce los valores manualmente.');
     const parsed = JSON.parse(match[0]);
-    const asNumber = (value) => Number.isFinite(Number(value)) && value !== null && value !== '' && Number(value) >= 0 ? Number(value) : null;
+    const asNumber = (value) => {
+        if (value === null || value === undefined || value === '') return null;
+        const normalized = typeof value === 'string'
+            ? value.trim().replace(/\s/g, '').replace(',', '.')
+            : value;
+        const number = Number(normalized);
+        return Number.isFinite(number) && number >= 0 ? number : null;
+    };
     const servingGrams = asNumber(parsed.serving_grams);
-    const basis = parsed.basis;
+    const rawBasis = String(parsed.basis || '').toLowerCase();
+    const basis = /100\s*g|per_100g|100g/.test(rawBasis)
+        ? 'per_100g'
+        : /serving|raci[oó]n/.test(rawBasis)
+            ? 'per_serving'
+            : 'unknown';
     const convertTo100g = (value) => {
         const amount = asNumber(value);
         if (basis === 'per_100g') return amount;
@@ -536,6 +549,9 @@ export async function askPersonalAssistant(userMessage, storeState, weatherData)
     const monthTransactions = (storeState?.transactions || []).filter((tx) => String(tx.fecha || '').startsWith(month));
     const monthlyIncome = monthTransactions.filter((tx) => tx.tipo?.toLowerCase() === 'ingreso').reduce((sum, tx) => sum + Number(tx.cantidad || 0), 0);
     const monthlyExpenses = monthTransactions.filter((tx) => tx.tipo?.toLowerCase() === 'gasto').reduce((sum, tx) => sum + Number(tx.cantidad || 0), 0);
+    const monthlyWorkIncome = (storeState?.workSessions || [])
+        .filter((work) => String(work.fecha || work.hora_inicio || '').startsWith(month) && hasWorkSessionEnded(work))
+        .reduce((sum, work) => sum + Number(work.ingreso_generado || 0), 0);
     const userName = [habits.nombre, habits.apellidos].filter(Boolean).join(' ');
     const sections = [
         `Asistente personal de Organizator. Responde en español, breve y directo. Usa solo estos datos; no inventes ni completes ausencias. Si faltan datos, dilo. Usuario: ${userName || 'sin nombre'}. Fecha: ${now.toLocaleDateString('es-ES')}.`,
@@ -548,7 +564,7 @@ export async function askPersonalAssistant(userMessage, storeState, weatherData)
         sections.push(`ENTRENAMIENTO: deportes ${habits.deportes.join(', ') || 'sin indicar'}; experiencia ${habits.nivelExperiencia || 'sin indicar'}; lesiones ${habits.lesiones || 'ninguna reportada'}. Rutina registrada: ${gymRec.userRoutine || 'ninguna'}. Último entreno: ${habits.lastWorkout ? `${habits.lastWorkout.tipo_entrenamiento}, ${habits.lastWorkout.fecha}, ${habits.lastWorkout.duracion_minutos} min` : 'ninguno registrado'}. Respeta la rutina del usuario; no deduzcas qué grupo muscular toca.`);
     }
     if (wantsFinance) {
-        sections.push(`FINANZAS: ingresos fijos declarados ${habits.ingresosFijos || 'sin dato'} €/mes; gastos fijos ${habits.gastosFijos || 'sin dato'} €/mes; saldo declarado ${habits.saldoDisponible || 'sin dato'} €; meta de ahorro ${habits.metaAhorroMensual || 'sin dato'} €/mes. Movimientos registrados este mes (${monthTransactions.length}): ingresos ${monthlyIncome.toFixed(2)} €, gastos ${monthlyExpenses.toFixed(2)} €. Usa estos datos como registros del usuario, no como movimientos verificados por el banco.`);
+        sections.push(`FINANZAS: ingresos fijos declarados ${habits.ingresosFijos || 'sin dato'} €/mes; gastos fijos ${habits.gastosFijos || 'sin dato'} €/mes; saldo declarado ${habits.saldoDisponible || 'sin dato'} €; meta de ahorro ${habits.metaAhorroMensual || 'sin dato'} €/mes. Jornadas completadas este mes: ${monthlyWorkIncome.toFixed(2)} €. Movimientos registrados este mes (${monthTransactions.length}): otros ingresos ${monthlyIncome.toFixed(2)} €, gastos ${monthlyExpenses.toFixed(2)} €. Las jornadas solo cuentan al superar su hora final. Usa estos datos como registros del usuario, no como movimientos verificados por el banco.`);
     }
     if (wantsSchedule) {
         sections.push(`AGENDA: horario laboral confirmado ${storeState?.profile?.horario_laboral_confirmado ? `${habits.horarioLaboralInicio || '?'}-${habits.horarioLaboralFin || '?'} (${habits.diasLaborables || 'días sin indicar'})` : 'no'}; franja libre calculable ${gymRec.bestSlot?.timeLabel || 'no'}. Citas de hoy: ${habits.todayAppts.map((a) => `${a.hora} ${a.titulo}`).join('; ') || 'ninguna'}.`);
@@ -615,6 +631,13 @@ export async function askPersonalAssistant(userMessage, storeState, weatherData)
         }
         throw new Error('El proveedor devolvió una respuesta vacía.');
     } catch (e) {
-        return { source: 'offline_fallback', text: `No he podido conectar con ${provider.label} (${e.message}). Comprueba la clave API y tu conexión.` };
+        const providerError = String(e?.message || 'Error desconocido');
+        if (providerId === 'claude' && /invalid x-api-key|authentication_error/i.test(providerError)) {
+            return {
+                source: 'offline_fallback',
+                text: 'Anthropic ha rechazado la clave API (error 401). Crea o copia una clave desde Anthropic Console → Settings → API Keys, pégala en la configuración de Organizator y guarda. La suscripción de Claude.ai no sustituye a una clave de API.',
+            };
+        }
+        return { source: 'offline_fallback', text: `No he podido conectar con ${provider.label} (${providerError}). Comprueba la clave API y tu conexión.` };
     }
 }

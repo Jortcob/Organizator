@@ -19,12 +19,102 @@ import {
     addMealRecord,
     deleteMealRecord,
     addCustomFood,
+    deleteCustomFood,
 } from './dataStore';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { readNutritionLabelImage } from './aiAssistant';
+import { confirmDestructiveAction } from './confirmAction';
 
 const FOOD_CATEGORIES = ['Proteína', 'Carbohidrato', 'Grasa', 'Lácteo', 'Fruta', 'Otro'];
+
+function pickPhotoInBrowser() {
+    return new Promise((resolve, reject) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.setAttribute('capture', 'environment');
+        input.style.position = 'fixed';
+        input.style.left = '-10000px';
+        document.body.appendChild(input);
+
+        const cleanup = () => {
+            input.onchange = null;
+            input.oncancel = null;
+            input.remove();
+        };
+        const cancel = () => {
+            cleanup();
+            resolve({ canceled: true, assets: [] });
+        };
+
+        input.oncancel = cancel;
+        input.onchange = () => {
+            const file = input.files?.[0];
+            cleanup();
+            if (!file) {
+                resolve({ canceled: true, assets: [] });
+                return;
+            }
+
+            const uri = URL.createObjectURL(file);
+            const reader = new FileReader();
+            reader.onerror = () => {
+                URL.revokeObjectURL(uri);
+                reject(new Error('No se pudo leer la foto seleccionada.'));
+            };
+            reader.onload = () => {
+                const image = new Image();
+                image.onerror = () => {
+                    URL.revokeObjectURL(uri);
+                    reject(new Error('El navegador no pudo abrir esa imagen. Prueba con otra foto.'));
+                };
+                image.onload = () => {
+                    const maxEdge = 1800;
+                    const longestEdge = Math.max(image.naturalWidth, image.naturalHeight);
+                    const scale = longestEdge > maxEdge ? maxEdge / longestEdge : 1;
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+                    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+                    const context = canvas.getContext('2d');
+                    if (!context) {
+                        URL.revokeObjectURL(uri);
+                        reject(new Error('El navegador no pudo preparar la foto.'));
+                        return;
+                    }
+                    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                    let dataUrl;
+                    try {
+                        // Normalize browser camera output to JPEG before sending
+                        // it to providers that reject HEIC or browser blob URLs.
+                        dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+                    } catch {
+                        URL.revokeObjectURL(uri);
+                        reject(new Error('No se pudo convertir la foto. Prueba a guardarla como JPEG e inténtalo otra vez.'));
+                        return;
+                    }
+                    URL.revokeObjectURL(uri);
+                    resolve({
+                        canceled: false,
+                        assets: [{
+                            uri: dataUrl,
+                            base64: dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : '',
+                            mimeType: 'image/jpeg',
+                            width: image.naturalWidth,
+                            height: image.naturalHeight,
+                        }],
+                    });
+                };
+                image.src = uri;
+            };
+            reader.readAsDataURL(file);
+        };
+
+        // Keep this synchronous call in the button gesture; Safari blocks a
+        // camera/file picker if it is opened after an awaited permission step.
+        input.click();
+    });
+}
 
 export default function AddMealScreen({ onNavigate }) {
     const [loading, setLoading] = useState(false);
@@ -49,7 +139,7 @@ export default function AddMealScreen({ onNavigate }) {
 
     useEffect(() => {
         let mounted = true;
-        getStoreState(true).then((s) => {
+        getStoreState().then((s) => {
             if (mounted) {
                 setTodayIngestas((s.meals || []).filter((m) => m.fecha === todayStr));
                 setCustomFoods(s.customFoods || []);
@@ -118,16 +208,23 @@ export default function AddMealScreen({ onNavigate }) {
 
     const handleReadLabelPhoto = async () => {
         try {
-            const permission = await ImagePicker.requestCameraPermissionsAsync();
-            if (!permission.granted) {
-                Alert.alert('Permiso necesario', 'Permite el acceso a la cámara para fotografiar la etiqueta.');
-                return;
+            // On mobile web, the camera/file picker must be opened directly
+            // from the user's tap; an awaited permission request can consume
+            // Safari's user activation and prevent the picker from opening.
+            if (Platform.OS !== 'web') {
+                const permission = await ImagePicker.requestCameraPermissionsAsync();
+                if (!permission.granted) {
+                    Alert.alert('Permiso necesario', 'Permite el acceso a la cámara para fotografiar la etiqueta.');
+                    return;
+                }
             }
-            const photo = await ImagePicker.launchCameraAsync({
-                mediaTypes: ImagePicker.MediaTypeOptions.Images,
-                base64: true,
-                quality: 0.65,
-            });
+            const photo = Platform.OS === 'web'
+                ? await pickPhotoInBrowser()
+                : await ImagePicker.launchCameraAsync({
+                    mediaTypes: ImagePicker.MediaTypeOptions.Images,
+                    base64: true,
+                    quality: 0.85,
+                });
             if (photo.canceled) return;
             const asset = photo.assets?.[0];
             if (!asset?.uri && !asset?.base64) throw new Error('La cámara no devolvió la imagen en un formato que se pueda leer.');
@@ -135,12 +232,15 @@ export default function AddMealScreen({ onNavigate }) {
             let imageBase64 = asset.base64;
             let imageMimeType = asset.mimeType || 'image/jpeg';
             const longestEdge = Math.max(Number(asset.width) || 0, Number(asset.height) || 0);
-            if (asset.uri && longestEdge > 1280) {
-                const resize = Number(asset.width) >= Number(asset.height) ? { width: 1280 } : { height: 1280 };
+            if (Platform.OS !== 'web' && asset.uri) {
+                const maxEdge = 1800;
+                const actions = longestEdge > maxEdge
+                    ? [Number(asset.width) >= Number(asset.height) ? { resize: { width: maxEdge } } : { resize: { height: maxEdge } }]
+                    : [];
                 const optimized = await ImageManipulator.manipulateAsync(
                     asset.uri,
-                    [{ resize }],
-                    { compress: 0.65, format: ImageManipulator.SaveFormat.JPEG, base64: true },
+                    actions,
+                    { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG, base64: true },
                 );
                 imageBase64 = optimized.base64 || imageBase64;
                 imageMimeType = 'image/jpeg';
@@ -153,7 +253,14 @@ export default function AddMealScreen({ onNavigate }) {
             if (nutrition.carbohidratos_100g != null) setNewCarbs(String(Number(nutrition.carbohidratos_100g.toFixed(1))));
             if (nutrition.grasas_100g != null) setNewGrasas(String(Number(nutrition.grasas_100g.toFixed(1))));
             setLabelVerified(false);
-            Alert.alert('Lectura preliminar', 'Revisa cada valor contra la etiqueta original. La lectura automática puede equivocarse y no se guardará hasta que confirmes los datos.');
+            const readCount = [nutrition.kcal_100g, nutrition.proteina_100g, nutrition.carbohidratos_100g, nutrition.grasas_100g]
+                .filter((value) => value != null).length;
+            Alert.alert(
+                readCount ? 'Lectura preliminar' : 'No se reconocieron los valores',
+                readCount
+                    ? 'He rellenado los valores que pude leer por 100 g. Revisa cada uno contra la etiqueta y completa los que falten antes de confirmar.'
+                    : 'No pude leer valores por 100 g. Prueba otra foto enfocada, con buena luz y la tabla nutricional ocupando más espacio, o introdúcelos manualmente.',
+            );
         } catch (error) {
             Alert.alert('No se pudo leer la etiqueta', error.message);
         } finally {
@@ -235,10 +342,11 @@ export default function AddMealScreen({ onNavigate }) {
     }
 
     const handleDelete = (id) => {
-        Alert.alert('Eliminar comida', '¿Quieres borrar este registro?', [
-            { text: 'Cancelar', style: 'cancel' },
-            { text: 'Eliminar', style: 'destructive', onPress: () => deleteMealRecord(id) },
-        ]);
+        confirmDestructiveAction('Eliminar comida', '¿Quieres borrar este registro?', () => deleteMealRecord(id));
+    };
+
+    const handleDeleteFood = (food) => {
+        confirmDestructiveAction('Eliminar alimento', `¿Quieres eliminar ${food.nombre} de tus alimentos guardados?`, () => deleteCustomFood(food.id));
     };
 
     const factorPreview = (parseFloat(gramos) || 0) / 100;
@@ -326,43 +434,23 @@ export default function AddMealScreen({ onNavigate }) {
                                     </Text>
                                     <View style={styles.presetsGrid}>
                                         {customFoods.map((food) => (
-                                            <TouchableOpacity
-                                                key={food.id}
-                                                style={[styles.presetCard, { borderColor: 'rgba(245,158,11,0.35)' }]}
-                                                onPress={() => setAlimentoSeleccionado(food)}
-                                            >
-                                                <Text style={styles.presetName} numberOfLines={2}>
-                                                    {food.nombre}
-                                                </Text>
-                                                <Text style={styles.presetMeta}>
-                                                    {food.kcal_100g} kcal · {food.proteina_100g}g P
-                                                </Text>
-                                            </TouchableOpacity>
+                                            <View key={food.id} style={styles.presetWrap}>
+                                                <TouchableOpacity
+                                                    style={[styles.presetCard, styles.presetSelectCard, { borderColor: 'rgba(245,158,11,0.35)' }]}
+                                                    onPress={() => setAlimentoSeleccionado(food)}
+                                                >
+                                                    <Text style={styles.presetName} numberOfLines={2}>{food.nombre}</Text>
+                                                    <Text style={styles.presetMeta}>{food.kcal_100g} kcal · {food.proteina_100g}g P</Text>
+                                                </TouchableOpacity>
+                                                <TouchableOpacity style={styles.deleteOwnItemBtn} onPress={() => handleDeleteFood(food)} accessibilityLabel={`Eliminar ${food.nombre}`}>
+                                                    <Text style={styles.deleteOwnItemText}>×</Text>
+                                                </TouchableOpacity>
+                                            </View>
                                         ))}
                                     </View>
                                 </>
                             )}
-
-                            <Text style={[styles.label, { marginTop: 18 }]}>
-                                Tus alimentos guardados
-                            </Text>
-                            <View style={styles.presetsGrid}>
-                                {customFoods.slice(0, 8).map((food) => (
-                                    <TouchableOpacity
-                                        key={food.id}
-                                        style={styles.presetCard}
-                                        onPress={() => setAlimentoSeleccionado(food)}
-                                    >
-                                        <Text style={styles.presetName} numberOfLines={2}>
-                                            {food.nombre}
-                                        </Text>
-                                        <Text style={styles.presetMeta}>
-                                            {food.kcal_100g} kcal · {food.proteina_100g}g P
-                                        </Text>
-                                    </TouchableOpacity>
-                                ))}
-                                {customFoods.length === 0 && <Text style={styles.emptyText}>Aún no has guardado alimentos propios.</Text>}
-                            </View>
+                            {customFoods.length === 0 && <Text style={[styles.emptyText, { marginTop: 18 }]}>Aún no has guardado alimentos propios.</Text>}
                         </View>
                     ) : (
                         <View style={styles.card}>
@@ -659,6 +747,10 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: '#232329',
     },
+    presetWrap: { width: '48%', flexDirection: 'row', alignItems: 'stretch', gap: 5 },
+    presetSelectCard: { flex: 1, width: undefined },
+    deleteOwnItemBtn: { width: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(251,113,133,0.12)', borderRadius: 9 },
+    deleteOwnItemText: { color: '#FB7185', fontSize: 22, fontWeight: '700' },
     presetName: { color: '#FAFAFA', fontSize: 13, fontWeight: '600', marginBottom: 4 },
     presetMeta: { color: '#71717A', fontSize: 11 },
     selectedTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },

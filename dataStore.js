@@ -3,6 +3,13 @@ import { supabase } from './supabase';
 const LEGACY_STORAGE_KEY = '@organizator_store_v1';
 const SESSION_KEY = '@organizator_auth_session_v1';
 
+function getEmailConfirmationRedirect() {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+        return `${window.location.origin}/`;
+    }
+    return process.env.EXPO_PUBLIC_APP_URL || undefined;
+}
+
 const getUserStorageKey = (email) =>
     `@organizator_store_user_${String(email || 'default').trim().toLowerCase()}`;
 
@@ -182,6 +189,7 @@ const createDefaultState = () => createCleanUserState();
 
 // Memoria activa en sesión (funciona en iOS/Android/Web al instante)
 let memoryState = null;
+let workCompletionTimer = null;
 const listeners = new Set();
 const celebrationListeners = new Set();
 
@@ -375,10 +383,14 @@ export async function registerBasicAccount({ nombre, correo, password, perfil = 
         onboarding_skipped: false,
     };
 
+    const emailRedirectTo = getEmailConfirmationRedirect();
     const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { nombre: cleanName, organizator_profile: initialProfile } },
+        options: {
+            data: { nombre: cleanName, organizator_profile: initialProfile },
+            ...(emailRedirectTo ? { emailRedirectTo } : {}),
+        },
     });
     if (error) throw new Error(error.message);
     if (!data?.user?.id) throw new Error('Supabase no devolvió una cuenta de usuario.');
@@ -467,10 +479,14 @@ export async function registerWithOnboarding(profileData, password) {
         onboarding_completed: true,
     };
 
+    const emailRedirectTo = getEmailConfirmationRedirect();
     const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { nombre: fullProfile.nombre, organizator_profile: fullProfile } },
+        options: {
+            data: { nombre: fullProfile.nombre, organizator_profile: fullProfile },
+            ...(emailRedirectTo ? { emailRedirectTo } : {}),
+        },
     });
     if (error) throw new Error(error.message);
     if (!data?.user?.id) throw new Error('Supabase no devolvió una cuenta de usuario.');
@@ -536,17 +552,15 @@ export async function loginWithCredentials(emailInput, password) {
         ? { ...existingStore, profile: mergedProfile }
         : createCleanUserState(mergedProfile);
     writeLocalStorage(memoryState, getUserStorageKey(email));
-
-    if (supaUser) {
-        await syncFromSupabase();
-    }
-
-    notifyListeners();
-    notifyAuthListeners();
+    // App's onAuthenticated handler performs the initial remote sync. Doing it
+    // here as well made login wait for two full sets of table queries, which
+    // was especially noticeable in mobile browsers on slower connections.
     return activeAuthSession;
 }
 
 export async function logoutUser() {
+    if (workCompletionTimer) clearTimeout(workCompletionTimer);
+    workCompletionTimer = null;
     activeAuthSession = null;
     memoryState = null;
     writeStorageItem(SESSION_KEY, null);
@@ -578,6 +592,8 @@ export async function getStoreState(forceRemote = false) {
     if (forceRemote) {
         await syncFromSupabase();
     }
+
+    armWorkCompletionNotification();
 
     return memoryState;
 }
@@ -643,6 +659,7 @@ export async function syncFromSupabase() {
     next.meals = (mealResult.data || []).flatMap((reg) => (reg.ingestas || []).map((ing) => ({ ...ing, fecha: reg.fecha })));
     memoryState = next;
     writeLocalStorage(memoryState);
+    armWorkCompletionNotification();
     notifyListeners();
     return memoryState;
 }
@@ -735,6 +752,15 @@ export async function addCustomFood(food) {
     return cleanFood;
 }
 
+export async function deleteCustomFood(id) {
+    await getStoreState();
+    const { error } = await supabase.from('alimentos').delete().eq('id', id);
+    if (error) throw new Error(`No se pudo eliminar el alimento: ${error.message}`);
+    memoryState = { ...memoryState, customFoods: (memoryState.customFoods || []).filter((food) => food.id !== id) };
+    writeLocalStorage(memoryState);
+    notifyListeners();
+}
+
 export async function addUserExercise(exercise) {
     await getStoreState();
     const userId = await requireCurrentUserId();
@@ -751,6 +777,15 @@ export async function addUserExercise(exercise) {
     writeLocalStorage(memoryState);
     notifyListeners();
     return data;
+}
+
+export async function deleteUserExercise(id) {
+    await getStoreState();
+    const { error } = await supabase.from('ejercicios_usuario').delete().eq('id', id);
+    if (error) throw new Error(`No se pudo eliminar el ejercicio: ${error.message}`);
+    memoryState = { ...memoryState, exercises: (memoryState.exercises || []).filter((exercise) => exercise.id !== id) };
+    writeLocalStorage(memoryState);
+    notifyListeners();
 }
 
 export async function addWorkoutRoutine(routine) {
@@ -771,6 +806,15 @@ export async function addWorkoutRoutine(routine) {
     writeLocalStorage(memoryState);
     notifyListeners();
     return data;
+}
+
+export async function deleteWorkoutRoutine(id) {
+    await getStoreState();
+    const { error } = await supabase.from('rutinas').delete().eq('id', id);
+    if (error) throw new Error(`No se pudo eliminar la rutina: ${error.message}`);
+    memoryState = { ...memoryState, routines: (memoryState.routines || []).filter((routine) => routine.id !== id) };
+    writeLocalStorage(memoryState);
+    notifyListeners();
 }
 
 export async function addAppointment(appt) {
@@ -847,6 +891,7 @@ export async function addWorkSession(session) {
     };
     memoryState = nextState;
     writeLocalStorage(memoryState);
+    armWorkCompletionNotification();
     notifyListeners();
     checkGoalCompletionTransition(prevState, nextState);
     return newItem;
@@ -861,6 +906,7 @@ export async function deleteWorkSession(id) {
         workSessions: memoryState.workSessions.filter((w) => w.id !== id),
     };
     writeLocalStorage(memoryState);
+    armWorkCompletionNotification();
     notifyListeners();
 }
 
@@ -979,6 +1025,15 @@ export async function addWorkoutRecord(workout, seriesList = [], exercisesDetail
     return newItem;
 }
 
+export async function deleteWorkoutRecord(id) {
+    await getStoreState();
+    const { error } = await supabase.from('entrenamientos').delete().eq('id', id);
+    if (error) throw new Error(`No se pudo eliminar el entrenamiento: ${error.message}`);
+    memoryState = { ...memoryState, workouts: (memoryState.workouts || []).filter((workout) => workout.id !== id) };
+    writeLocalStorage(memoryState);
+    notifyListeners();
+}
+
 export async function clearAllLocalData() {
     memoryState = {
         profile: { ...memoryState?.profile },
@@ -1024,6 +1079,47 @@ function getDateOnly(dateOrIso) {
     return String(dateOrIso).split('T')[0];
 }
 
+function getWorkSessionEndTimestamp(session) {
+    const dateMatch = String(session?.fecha || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const startTime = String(session?.turno1_inicio || '').match(/^(\d{2}):(\d{2})/);
+    const endTime = String(session?.[session?.jornada_partida && session?.turno2_fin ? 'turno2_fin' : 'turno1_fin'] || '').match(/^(\d{2}):(\d{2})/);
+    if (dateMatch && endTime) {
+        const [, year, month, day] = dateMatch.map(Number);
+        const [, endHour, endMinute] = endTime.map(Number);
+        const endAt = new Date(year, month - 1, day, endHour, endMinute, 0, 0);
+        if (startTime) {
+            const [, startHour, startMinute] = startTime.map(Number);
+            if (endHour * 60 + endMinute < startHour * 60 + startMinute) endAt.setDate(endAt.getDate() + 1);
+        }
+        return endAt.getTime();
+    }
+    const parsedEnd = session?.hora_fin ? new Date(session.hora_fin).getTime() : NaN;
+    return Number.isFinite(parsedEnd) ? parsedEnd : null;
+}
+
+export function hasWorkSessionEnded(session, now = new Date()) {
+    const endAt = getWorkSessionEndTimestamp(session);
+    const nowTime = now instanceof Date ? now.getTime() : Number(now);
+    return endAt != null && Number.isFinite(nowTime) && endAt <= nowTime;
+}
+
+function armWorkCompletionNotification() {
+    if (workCompletionTimer) clearTimeout(workCompletionTimer);
+    workCompletionTimer = null;
+    const now = Date.now();
+    const nextEnd = (memoryState?.workSessions || [])
+        .map(getWorkSessionEndTimestamp)
+        .filter((timestamp) => timestamp != null && timestamp > now)
+        .sort((a, b) => a - b)[0];
+    if (!nextEnd) return;
+    const maxTimeout = 2_147_000_000;
+    workCompletionTimer = setTimeout(() => {
+        workCompletionTimer = null;
+        notifyListeners();
+        armWorkCompletionNotification();
+    }, Math.min(maxTimeout, Math.max(50, nextEnd - now + 50)));
+}
+
 // Motor de métricas por periodo ('diario' | 'semanal' | 'mensual' | 'anual')
 export function computePeriodMetrics(state, period = 'diario') {
     if (!state) return null;
@@ -1033,7 +1129,11 @@ export function computePeriodMetrics(state, period = 'diario') {
         return day >= startStr && day <= endStr;
     };
 
-    const filteredWork = (state.workSessions || []).filter((w) => inRange(w.fecha || w.hora_inicio));
+    // A work entry can be added in advance. Count its hours and income only
+    // once its recorded final shift time has actually passed.
+    const filteredWork = (state.workSessions || []).filter((w) =>
+        inRange(w.fecha || w.hora_inicio) && hasWorkSessionEnded(w)
+    );
     const filteredTx = (state.transactions || []).filter((t) => inRange(t.fecha));
     const filteredMeals = (state.meals || []).filter((m) => inRange(m.fecha));
     const filteredWorkouts = (state.workouts || []).filter((w) => inRange(w.fecha));

@@ -16,7 +16,9 @@ import {
     addTransaction,
     deleteTransaction,
     computePeriodMetrics,
+    hasWorkSessionEnded,
 } from './dataStore';
+import { confirmDestructiveAction } from './confirmAction';
 
 const CATEGORIES_EXPENSE = [
     { id: 'Alimentación', label: '🥩 Alimentación' },
@@ -45,7 +47,7 @@ export default function FinanceScreen({ onNavigate }) {
 
     useEffect(() => {
         let mounted = true;
-        getStoreState(true).then((s) => {
+        getStoreState().then((s) => {
             if (mounted) setStoreState({ ...s });
         });
         const unsub = subscribeStore((s) => {
@@ -76,16 +78,24 @@ export default function FinanceScreen({ onNavigate }) {
         });
 
         (storeState.workSessions || []).forEach((wk) => {
-            const diffMs = new Date(wk.hora_fin) - new Date(wk.hora_inicio);
-            const hrs = Math.max(0, diffMs / 3600000).toFixed(1);
+            const completed = hasWorkSessionEnded(wk);
+            const hrs = (wk.horas_ordinarias !== undefined || wk.horas_extra !== undefined)
+                ? ((Number(wk.horas_ordinarias) || 0) + (Number(wk.horas_extra) || 0)).toFixed(1)
+                : Math.max(0, (new Date(wk.hora_fin) - new Date(wk.hora_inicio)) / 3600000).toFixed(1);
+            const rateDescription = Number(wk.horas_extra) > 0
+                ? `${wk.precio_hora} €/h normal y ${wk.precio_hora_extra || wk.precio_hora} €/h extra`
+                : `${wk.precio_hora} €/h`;
             list.push({
                 id: `auto-${wk.id}`,
                 isAutoWork: true,
                 date: new Date(wk.hora_inicio || wk.fecha),
-                type: 'ingreso',
-                category: 'Jornada de trabajo',
-                amount: Number(wk.ingreso_generado || 0),
-                description: `${hrs}h a ${wk.precio_hora} €/h`,
+                type: completed ? 'ingreso' : 'pendiente',
+                category: completed ? 'Jornada de trabajo' : 'Jornada pendiente',
+                amount: completed ? Number(wk.ingreso_generado || 0) : 0,
+                expectedAmount: Number(wk.ingreso_generado || 0),
+                description: completed
+                    ? `${hrs}h completadas · ${rateDescription}`
+                    : `Se sumará a ingresos al terminar la jornada · ${hrs}h · ${rateDescription}`,
             });
         });
 
@@ -122,10 +132,7 @@ export default function FinanceScreen({ onNavigate }) {
     };
 
     const handleDelete = (id) => {
-        Alert.alert('Eliminar movimiento', '¿Quieres borrar este registro?', [
-            { text: 'Cancelar', style: 'cancel' },
-            { text: 'Eliminar', style: 'destructive', onPress: () => deleteTransaction(id) },
-        ]);
+        confirmDestructiveAction('Eliminar movimiento', '¿Quieres borrar este registro?', () => deleteTransaction(id));
     };
 
     if (!storeState || !monthMetrics) {
@@ -277,6 +284,7 @@ export default function FinanceScreen({ onNavigate }) {
                     ) : (
                         unifiedFeed.map((item) => {
                             const isInc = item.type === 'ingreso';
+                            const isPending = item.type === 'pendiente';
                             let dateStr = '';
                             try {
                                 dateStr = item.date.toLocaleDateString('es-ES', {
@@ -300,11 +308,12 @@ export default function FinanceScreen({ onNavigate }) {
                                         <Text
                                             style={[
                                                 styles.txAmount,
-                                                { color: isInc ? '#34D399' : '#FB7185' },
+                                                { color: isInc ? '#34D399' : isPending ? '#F59E0B' : '#FB7185' },
                                             ]}
                                         >
-                                            {isInc ? '+' : '-'}
-                                            {item.amount.toLocaleString('es-ES')} €
+                                            {isPending
+                                                ? `Pendiente · ${item.expectedAmount.toLocaleString('es-ES')} €`
+                                                : `${isInc ? '+' : '-'}${item.amount.toLocaleString('es-ES')} €`}
                                         </Text>
                                         {!item.isAutoWork && (
                                             <TouchableOpacity

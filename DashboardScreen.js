@@ -41,7 +41,10 @@ export default function DashboardScreen({ onNavigate }) {
 
     useEffect(() => {
         let mounted = true;
-        getStoreState(true).then((s) => {
+        // App already syncs Supabase when a session starts. Use the store's
+        // hydrated state here so the dashboard does not launch a second full
+        // network sync while the first one is still settling on mobile.
+        getStoreState().then((s) => {
             if (mounted) {
                 setStoreState({ ...s });
                 refreshAssistant(s);

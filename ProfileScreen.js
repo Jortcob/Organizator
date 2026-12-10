@@ -69,7 +69,7 @@ export default function ProfileScreen({ onNavigate }) {
 
     useEffect(() => {
         async function load() {
-            const state = await getStoreState(true);
+            const state = await getStoreState();
             const p = state.profile || {};
             setNombre(p.nombre || '');
             setApellidos(p.apellidos || '');

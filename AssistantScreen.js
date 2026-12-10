@@ -48,28 +48,36 @@ export default function AssistantScreen({ onNavigate }) {
     const [cfgApiKey, setCfgApiKey] = useState('');
     const [savingCfg, setSavingCfg] = useState(false);
 
-    const refreshData = async (state) => {
+    const refreshData = (state) => {
         const p = state?.profile || {};
         const cityName = p.ciudad || '';
-        const w = await fetchWeather(cityName);
-        setWeather(w);
-        const g = calculateGymRecommendation(state, w);
-        setGymRec(g);
+        const unavailableWeather = { unavailable: true, reason: 'Consultando el tiempo' };
+        setWeather(unavailableWeather);
+        setGymRec(calculateGymRecommendation(state, unavailableWeather));
 
         setCfgCiudad(cityName);
         setCfgGym(p.gimnasio_nombre || '');
         setCfgHorario(p.horario_preferido_gym || '');
         setCfgProvider(p.ai_provider || 'gemini');
         setCfgApiKey(p.ai_api_key || p.gemini_api_key || '');
+
+        // Weather is optional context. Do not keep the assistant screen in a
+        // loading state while a mobile connection waits on a weather API.
+        fetchWeather(cityName).then((w) => {
+            setWeather(w);
+            setGymRec(calculateGymRecommendation(state, w));
+        }).catch(() => {
+            setWeather({ unavailable: true, reason: 'No se pudo consultar el tiempo' });
+        });
     };
 
     useEffect(() => {
         let mounted = true;
         async function init() {
-            const state = await getStoreState(true);
+            const state = await getStoreState();
             if (!mounted) return;
             setStoreState(state);
-            await refreshData(state);
+            refreshData(state);
             setLoadingData(false);
         }
         init();
@@ -156,9 +164,9 @@ export default function AssistantScreen({ onNavigate }) {
                 ai_api_key: cfgApiKey.trim(),
                 gemini_api_key: cfgProvider === 'gemini' ? cfgApiKey.trim() : '',
             });
-            const state = await getStoreState(true);
+            const state = await getStoreState();
             setStoreState(state);
-            await refreshData(state);
+            refreshData(state);
             setConfigModalOpen(false);
             Alert.alert('Datos actualizados', 'Ubicación, gimnasio y motor de IA guardados correctamente.');
         } catch (e) {
