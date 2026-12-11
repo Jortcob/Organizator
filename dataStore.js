@@ -23,13 +23,14 @@ export function getCompletedScheduledWork(state, startStr, endStr, now = new Dat
     const dayKeys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
     const rate = Number(profile.precio_hora) || 0;
     if (!rate) return [];
+    const daysOff = new Set((profile.dias_no_laborables || []).map((item) => typeof item === 'string' ? item : item?.fecha).filter(Boolean));
     const existingDates = new Set((state.workSessions || []).map((session) => getDateOnly(session.fecha || session.hora_inicio)));
     const today = localDateString(now);
     const first = new Date(`${startStr}T12:00:00`);
     const result = [];
     for (let cursor = first; localDateString(cursor) <= today && localDateString(cursor) <= endStr; cursor.setDate(cursor.getDate() + 1)) {
         const date = localDateString(cursor);
-        if (existingDates.has(date)) continue;
+        if (existingDates.has(date) || daysOff.has(date)) continue;
         const ranges = Array.isArray(schedule[dayKeys[cursor.getDay()]]) ? schedule[dayKeys[cursor.getDay()]] : [];
         if (!ranges.length) continue;
         const endAt = ranges.reduce((latest, range) => {
@@ -153,6 +154,7 @@ export const createDefaultProfile = () => ({
     horario_laboral_fin: '',
     horario_laboral_confirmado: false,
     horario_semanal: {},
+    dias_no_laborables: [],
     jornada_partida: false,
     horario_turno2_inicio: '',
     horario_turno2_fin: '',
@@ -742,11 +744,26 @@ export async function updateProfileAndGoals(updates) {
     };
     writeLocalStorage(memoryState);
 
-
-
+    armWorkCompletionNotification();
     notifyListeners();
 
     return memoryState.profile;
+}
+
+export async function saveWorkdayException(exception, previousDate = null) {
+    const date = String(exception?.fecha || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Selecciona una fecha válida para el día sin jornada.');
+    await getStoreState();
+    const exceptions = (memoryState.profile?.dias_no_laborables || [])
+        .filter((item) => {
+            const itemDate = typeof item === 'string' ? item : item?.fecha;
+            return itemDate !== date && itemDate !== previousDate;
+        })
+        .map((item) => typeof item === 'string' ? { fecha: item, tipo: 'Festivo' } : item);
+    exceptions.push({ fecha: date, tipo: String(exception?.tipo || 'Ausencia'), nota: String(exception?.nota || '').trim() });
+    exceptions.sort((a, b) => a.fecha.localeCompare(b.fecha));
+    await updateProfileAndGoals({ dias_no_laborables: exceptions });
+    return exceptions;
 }
 
 export async function addCustomFood(food) {
@@ -1161,12 +1178,13 @@ function armWorkCompletionNotification() {
     const profile = memoryState?.profile || {};
     const schedule = profile.horario_semanal || {};
     const dayKeys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+    const daysOff = new Set((profile.dias_no_laborables || []).map((item) => typeof item === 'string' ? item : item?.fecha).filter(Boolean));
     const recordedDates = new Set((memoryState?.workSessions || []).map((session) => getDateOnly(session.fecha || session.hora_inicio)));
     for (let offset = 0; offset < 8; offset += 1) {
         const day = new Date();
         day.setDate(day.getDate() + offset);
         const date = localDateString(day);
-        if (recordedDates.has(date)) continue;
+        if (recordedDates.has(date) || daysOff.has(date)) continue;
         const ranges = schedule[dayKeys[day.getDay()]] || [];
         ranges.forEach((range) => {
             const match = String(range?.fin || '').match(/^(\d{2}):(\d{2})$/);

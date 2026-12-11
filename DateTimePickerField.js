@@ -31,7 +31,7 @@ export function formatDateForDisplay(value) {
     return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleDateString('es-ES');
 }
 
-export default function DateTimePickerField({ mode = 'date', value = '', onChange, style, placeholder, accessibilityLabel }) {
+export default function DateTimePickerField({ mode = 'date', value = '', onChange, style, placeholder, accessibilityLabel, allowFuture = false }) {
     const [visible, setVisible] = useState(false);
     const [pendingDate, setPendingDate] = useState(() => parseValue(value, mode));
     const openPicker = () => {
@@ -43,7 +43,7 @@ export default function DateTimePickerField({ mode = 'date', value = '', onChang
                 mode,
                 display: 'default',
                 is24Hour: true,
-                maximumDate: mode === 'date' ? new Date() : undefined,
+                maximumDate: mode === 'date' && !allowFuture ? new Date() : undefined,
                 minimumDate: mode === 'date' ? new Date(1900, 0, 1) : undefined,
                 onChange: (event, date) => {
                     if (event.type === 'set' && date) onChange(formatValue(date, mode));
@@ -100,7 +100,7 @@ export default function DateTimePickerField({ mode = 'date', value = '', onChang
                                 mode={mode}
                                 display="spinner"
                                 is24Hour
-                                maximumDate={mode === 'date' ? new Date() : undefined}
+                                maximumDate={mode === 'date' && !allowFuture ? new Date() : undefined}
                                 minimumDate={mode === 'date' ? new Date(1900, 0, 1) : undefined}
                                 onChange={(_, date) => date && setPendingDate(date)}
                                 themeVariant="dark"

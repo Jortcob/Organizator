@@ -18,6 +18,7 @@ import {
     updateProfileAndGoals,
     hasWorkSessionEnded,
     getCompletedScheduledWork,
+    saveWorkdayException,
 } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
 import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
@@ -44,6 +45,8 @@ function getLocalDateString(date = new Date()) {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+const WORKDAY_EXCEPTION_TYPES = ['Festivo', 'Vacaciones', 'Ausencia', 'Otro'];
+
 export default function WorkScreen({ onNavigate }) {
     const todayDefault = getLocalDateString();
 
@@ -64,6 +67,10 @@ export default function WorkScreen({ onNavigate }) {
     const [manualModalVisible, setManualModalVisible] = useState(false);
     const [fixedScheduleModalVisible, setFixedScheduleModalVisible] = useState(false);
     const [weeklySchedule, setWeeklySchedule] = useState({});
+    const [workdayExceptions, setWorkdayExceptions] = useState([]);
+    const [exceptionDate, setExceptionDate] = useState(getLocalDateString());
+    const [exceptionType, setExceptionType] = useState('Festivo');
+    const [editingExceptionDate, setEditingExceptionDate] = useState(null);
     const [scheduleSaving, setScheduleSaving] = useState(false);
     const [manualDate, setManualDate] = useState(todayDefault);
     const [isSplitShift, setIsSplitShift] = useState(false);
@@ -82,7 +89,8 @@ export default function WorkScreen({ onNavigate }) {
     const applyWeeklyScheduleToDate = (dateStr, schedule = weeklySchedule) => {
         const selectedDate = new Date(`${dateStr}T12:00:00`);
         const dayKey = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'][selectedDate.getDay()];
-        const ranges = Array.isArray(schedule?.[dayKey]) ? schedule[dayKey] : [];
+        const isDayOff = (workProfile.dias_no_laborables || []).some((item) => (typeof item === 'string' ? item : item?.fecha) === dateStr);
+        const ranges = !isDayOff && Array.isArray(schedule?.[dayKey]) ? schedule[dayKey] : [];
         setT1Start(ranges[0]?.inicio || '');
         setT1End(ranges[0]?.fin || '');
         setIsSplitShift(ranges.length > 1);
@@ -98,6 +106,7 @@ export default function WorkScreen({ onNavigate }) {
     const cancelWeeklyScheduleEdit = async () => {
         const state = await getStoreState();
         setWeeklySchedule(getWeeklySchedule(state?.profile || {}));
+        setWorkdayExceptions((state?.profile?.dias_no_laborables || []).map((item) => typeof item === 'string' ? { fecha: item, tipo: 'Festivo' } : item));
         setFixedScheduleModalVisible(false);
     };
 
@@ -110,6 +119,45 @@ export default function WorkScreen({ onNavigate }) {
             viernes: [{ inicio: '08:00', fin: '15:00' }],
         };
         setWeeklySchedule(schedule);
+    };
+
+    const handleSaveExceptionDraft = () => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(exceptionDate)) {
+            Alert.alert('Fecha no válida', 'Selecciona la fecha del festivo, vacaciones o ausencia.');
+            return;
+        }
+        const nextException = { fecha: exceptionDate, tipo: exceptionType };
+        setWorkdayExceptions((current) => [
+            ...current.filter((item) => item?.fecha !== exceptionDate && item?.fecha !== editingExceptionDate),
+            nextException,
+        ].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))));
+        setEditingExceptionDate(null);
+        setExceptionDate(todayDefault);
+        setExceptionType('Festivo');
+    };
+
+    const editExceptionDraft = (exception) => {
+        const date = typeof exception === 'string' ? exception : exception.fecha;
+        setEditingExceptionDate(date);
+        setExceptionDate(date);
+        setExceptionType(typeof exception === 'string' ? 'Festivo' : exception.tipo || 'Otro');
+    };
+
+    const markScheduledDayAsAbsent = (date) => {
+        confirmDestructiveAction(
+            'Quitar jornada automática',
+            `Se eliminará el ingreso de ${date} y dejará de aparecer como actividad realizada. Puedes volver a incluirla quitando esta ausencia en el horario fijo.`,
+            () => saveWorkdayException({ fecha: date, tipo: 'Ausencia' }),
+        );
+    };
+
+    const openFixedSchedule = () => {
+        setWeeklySchedule(getWeeklySchedule(workProfile));
+        setWorkdayExceptions((workProfile.dias_no_laborables || []).map((item) => typeof item === 'string' ? { fecha: item, tipo: 'Festivo' } : item));
+        setEditingExceptionDate(null);
+        setExceptionDate(getLocalDateString());
+        setExceptionType('Festivo');
+        setFixedScheduleModalVisible(true);
     };
 
     const saveWeeklySchedule = async () => {
@@ -130,6 +178,7 @@ export default function WorkScreen({ onNavigate }) {
             setScheduleSaving(true);
             await updateProfileAndGoals({
                 horario_semanal: weeklySchedule,
+                dias_no_laborables: workdayExceptions,
                 horario_laboral_inicio: firstRange.inicio || '',
                 horario_laboral_fin: firstRange.fin || '',
                 horario_laboral_confirmado: true,
@@ -144,7 +193,7 @@ export default function WorkScreen({ onNavigate }) {
             setExtraRateInput(String(overtimeRate));
             setHourlyRate(String(regularRate));
             setFixedScheduleModalVisible(false);
-            Alert.alert('Horario guardado', 'Las horas y tarifas habituales se cargarán al registrar una jornada.');
+            Alert.alert('Horario guardado', 'Las horas, tarifas y días sin jornada se aplicarán a los registros automáticos.');
         } catch (error) {
             Alert.alert('No se pudo guardar', error.message);
         } finally {
@@ -159,6 +208,7 @@ export default function WorkScreen({ onNavigate }) {
                 setSessions(s.workSessions || []);
                 setWorkProfile(s.profile || {});
                 const p = s.profile || {};
+                setWorkdayExceptions((p.dias_no_laborables || []).map((item) => typeof item === 'string' ? { fecha: item, tipo: 'Festivo' } : item));
                 const loadedSchedule = getWeeklySchedule(p);
                 setWeeklySchedule(loadedSchedule);
                 if (Number(p.precio_hora) > 0) {
@@ -466,7 +516,7 @@ export default function WorkScreen({ onNavigate }) {
                     <Text style={styles.subtitle}>
                         Fichaje en vivo con pausas, o registro completo de jornada partida, descansos y horas extra.
                     </Text>
-                    <TouchableOpacity style={styles.fixedScheduleButton} onPress={() => setFixedScheduleModalVisible(true)}>
+                    <TouchableOpacity style={styles.fixedScheduleButton} onPress={openFixedSchedule}>
                         <Text style={styles.fixedScheduleButtonText}>⚙️ Configurar horario fijo semanal</Text>
                     </TouchableOpacity>
 
@@ -648,12 +698,13 @@ export default function WorkScreen({ onNavigate }) {
                                         <Text style={[styles.sessionIncome, !completed && styles.pendingIncome]}>
                                             {completed ? `+${Number(item.ingreso_generado || 0).toFixed(2)} €` : `Pendiente · ${Number(item.ingreso_generado || 0).toFixed(2)} €`}
                                         </Text>
-                                        {!item.horarioAutomatico && <TouchableOpacity
+                                        <TouchableOpacity
                                             style={styles.deleteBtn}
-                                            onPress={() => handleDelete(item.id)}
+                                            onPress={() => item.horarioAutomatico ? markScheduledDayAsAbsent(item.fecha) : handleDelete(item.id)}
+                                            accessibilityLabel={item.horarioAutomatico ? 'Marcar ausencia y quitar ingreso automático' : 'Eliminar jornada'}
                                         >
                                             <Text style={styles.deleteText}>✕</Text>
-                                        </TouchableOpacity>}
+                                        </TouchableOpacity>
                                     </View>
                                 </View>
                             );
@@ -844,6 +895,51 @@ export default function WorkScreen({ onNavigate }) {
                                 <Text style={styles.scheduleExampleText}>Usar ejemplo: L–V 08–15, M 16–18, J 16–19</Text>
                             </TouchableOpacity>
                             <WeeklyScheduleEditor value={weeklySchedule} onChange={setWeeklySchedule} inputStyle={styles.modalInput} />
+                            <Text style={styles.scheduleRatesTitle}>Días sin jornada</Text>
+                            <Text style={styles.exceptionHelp}>Marca festivos, vacaciones o ausencias. Esas fechas no generarán ingresos automáticos ni aparecerán como actividad realizada.</Text>
+                            <Text style={styles.inputLabel}>Fecha</Text>
+                            <DateTimePickerField
+                                mode="date"
+                                value={exceptionDate}
+                                onChange={setExceptionDate}
+                                allowFuture
+                                style={styles.modalInput}
+                                accessibilityLabel="Fecha del día sin jornada"
+                            />
+                            <View style={styles.exceptionTypeRow}>
+                                {WORKDAY_EXCEPTION_TYPES.map((type) => (
+                                    <TouchableOpacity
+                                        key={type}
+                                        style={[styles.exceptionTypePill, exceptionType === type && styles.exceptionTypePillActive]}
+                                        onPress={() => setExceptionType(type)}
+                                    >
+                                        <Text style={[styles.exceptionTypeText, exceptionType === type && styles.exceptionTypeTextActive]}>{type}</Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                            <TouchableOpacity style={styles.addExceptionButton} onPress={handleSaveExceptionDraft}>
+                                <Text style={styles.addExceptionText}>{editingExceptionDate ? 'Actualizar día sin jornada' : '+ Añadir día sin jornada'}</Text>
+                            </TouchableOpacity>
+                            {workdayExceptions.length > 0 && workdayExceptions.map((exception) => (
+                                <View key={exception.fecha} style={styles.exceptionRow}>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.exceptionDate}>{exception.fecha}</Text>
+                                        <Text style={styles.exceptionReason}>{exception.tipo || 'Festivo'}{exception.nota ? ` · ${exception.nota}` : ''}</Text>
+                                    </View>
+                                    <TouchableOpacity style={styles.exceptionAction} onPress={() => editExceptionDraft(exception)}>
+                                        <Text style={styles.exceptionActionText}>Editar</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={styles.exceptionAction}
+                                        onPress={() => {
+                                            setWorkdayExceptions((current) => current.filter((item) => item.fecha !== exception.fecha));
+                                            if (editingExceptionDate === exception.fecha) setEditingExceptionDate(null);
+                                        }}
+                                    >
+                                        <Text style={[styles.exceptionActionText, { color: '#FB7185' }]}>Quitar</Text>
+                                    </TouchableOpacity>
+                                </View>
+                            ))}
                             <Text style={styles.scheduleRatesTitle}>Tarifas habituales</Text>
                             <View style={styles.twoCol}>
                                 <View style={{ flex: 1 }}>
@@ -864,7 +960,7 @@ export default function WorkScreen({ onNavigate }) {
                                     onPress={saveWeeklySchedule}
                                     disabled={scheduleSaving || !isWeeklyScheduleValid(weeklySchedule)}
                                 >
-                                    {scheduleSaving ? <ActivityIndicator color="#000" /> : <Text style={styles.modalConfirmText}>Guardar horario</Text>}
+                                    {scheduleSaving ? <ActivityIndicator color="#000" /> : <Text style={styles.modalConfirmText}>Guardar horario y días</Text>}
                                 </TouchableOpacity>
                             </View>
                         </ScrollView>
@@ -902,6 +998,19 @@ const styles = StyleSheet.create({
     fixedScheduleButtonText: { color: '#38BDF8', fontSize: 13, fontWeight: '700', textAlign: 'center' },
     scheduleExampleButton: { backgroundColor: 'rgba(56, 189, 248, 0.12)', borderWidth: 1, borderColor: 'rgba(56, 189, 248, 0.35)', borderRadius: 10, padding: 10, marginBottom: 12 },
     scheduleExampleText: { color: '#7DD3FC', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+    exceptionHelp: { color: '#A1A1AA', fontSize: 12, lineHeight: 17, marginTop: -4, marginBottom: 10 },
+    exceptionTypeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 9, marginBottom: 9 },
+    exceptionTypePill: { borderWidth: 1, borderColor: '#303038', borderRadius: 9, paddingHorizontal: 9, paddingVertical: 7, backgroundColor: '#18181C' },
+    exceptionTypePillActive: { backgroundColor: '#38BDF8', borderColor: '#38BDF8' },
+    exceptionTypeText: { color: '#A1A1AA', fontSize: 11, fontWeight: '600' },
+    exceptionTypeTextActive: { color: '#000000', fontWeight: '700' },
+    addExceptionButton: { alignItems: 'center', backgroundColor: 'rgba(56, 189, 248, 0.12)', borderRadius: 10, padding: 10, marginBottom: 8 },
+    addExceptionText: { color: '#7DD3FC', fontSize: 12, fontWeight: '700' },
+    exceptionRow: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#18181C', borderRadius: 10, padding: 10, marginBottom: 6 },
+    exceptionDate: { color: '#FAFAFA', fontSize: 12, fontWeight: '700' },
+    exceptionReason: { color: '#71717A', fontSize: 11, marginTop: 2 },
+    exceptionAction: { paddingHorizontal: 7, paddingVertical: 6 },
+    exceptionActionText: { color: '#38BDF8', fontSize: 11, fontWeight: '700' },
     scheduleRatesTitle: { color: '#FAFAFA', fontSize: 14, fontWeight: '700', marginTop: 10, marginBottom: 10 },
     kpiCard: {
         flexDirection: 'row',

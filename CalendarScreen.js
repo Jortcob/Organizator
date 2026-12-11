@@ -22,6 +22,7 @@ import {
     deleteTransaction,
     hasWorkSessionEnded,
     getCompletedScheduledWork,
+    saveWorkdayException,
 } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
 import { confirmDestructiveAction } from './confirmAction';
@@ -120,7 +121,8 @@ export default function CalendarScreen({ onNavigate }) {
             .filter((a) => matchDate(a.fecha))
             .sort((a, b) => String(a.hora || '').localeCompare(String(b.hora || '')));
         const selectedWeekdayKey = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'][new Date(`${selectedDate}T12:00:00`).getDay()];
-        const weeklyWorkSchedule = storeState.profile?.horario_laboral_confirmado
+        const isWorkdayException = (storeState.profile?.dias_no_laborables || []).some((item) => (typeof item === 'string' ? item : item?.fecha) === selectedDate);
+        const weeklyWorkSchedule = !isWorkdayException && storeState.profile?.horario_laboral_confirmado
             ? (storeState.profile?.horario_semanal?.[selectedWeekdayKey] || [])
             : [];
 
@@ -199,6 +201,7 @@ export default function CalendarScreen({ onNavigate }) {
                 id: `scheduled-work-${day.fecha}`,
                 recordType: 'scheduledWork',
                 isScheduled: true,
+                scheduledDate: day.fecha,
                 time: startTime,
                 category: 'Trabajo · Horario habitual',
                 title: 'Jornada laboral',
@@ -300,6 +303,14 @@ export default function CalendarScreen({ onNavigate }) {
     };
 
     const handleDeleteEvent = (event) => {
+        if (event.isScheduled) {
+            confirmDestructiveAction(
+                'Quitar jornada automática',
+                `Se eliminará el ingreso de ${event.scheduledDate} y dejará de aparecer como actividad realizada. Puedes volver a incluirla quitando esta ausencia en el horario fijo.`,
+                () => saveWorkdayException({ fecha: event.scheduledDate, tipo: 'Ausencia' }),
+            );
+            return;
+        }
         const deleteByType = {
             work: deleteWorkSession,
             meal: deleteMealRecord,
@@ -584,9 +595,9 @@ export default function CalendarScreen({ onNavigate }) {
                                             </View>
                                         </View>
                                         <Text style={styles.eventTime}>{ev.time}</Text>
-                                        {!ev.isScheduled && <TouchableOpacity onPress={() => handleDeleteEvent(ev)} style={{ marginLeft: 10 }} accessibilityLabel={`Eliminar ${ev.title}`}>
+                                        <TouchableOpacity onPress={() => handleDeleteEvent(ev)} style={{ marginLeft: 10 }} accessibilityLabel={ev.isScheduled ? 'Marcar ausencia y quitar ingreso automático' : `Eliminar ${ev.title}`}>
                                             <Text style={styles.deleteText}>✕</Text>
-                                        </TouchableOpacity>}
+                                        </TouchableOpacity>
                                     </View>
                                     <Text style={styles.eventTitle}>{ev.title}</Text>
                                     {ev.details ? (
