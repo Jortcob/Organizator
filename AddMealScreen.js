@@ -25,6 +25,56 @@ import { confirmDestructiveAction } from './confirmAction';
 
 const FOOD_CATEGORIES = ['Proteína', 'Carbohidrato', 'Grasa', 'Lácteo', 'Fruta', 'Otro'];
 
+function pickPhotoInBrowser() {
+    return new Promise((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.setAttribute('capture', 'environment');
+        input.style.position = 'fixed';
+        input.style.left = '-10000px';
+        document.body.appendChild(input);
+        const cleanup = () => input.remove();
+        input.oncancel = () => {
+            cleanup();
+            resolve(null);
+        };
+        input.onchange = () => {
+            const file = input.files?.[0] || null;
+            cleanup();
+            resolve(file);
+        };
+        input.click();
+    });
+}
+
+function getNutritionValuesFromText(text) {
+    const lines = String(text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const numbersIn = (line) => [...line.matchAll(/\d+(?:[.,]\d+)?/g)]
+        .map((match) => Number(match[0].replace(',', '.')))
+        .filter(Number.isFinite);
+    const findMacro = (pattern, exclude = null) => {
+        const index = lines.findIndex((value) => pattern.test(value) && !(exclude && exclude.test(value)));
+        if (index < 0) return null;
+        const directValue = numbersIn(lines[index])[0];
+        return directValue ?? numbersIn(lines[index + 1] || '')[0] ?? null;
+    };
+    const energyLine = lines.find((line) => /kcal|energ[ií]a|valor energ[eé]tico/i.test(line));
+    let kcal = null;
+    if (energyLine) {
+        const lineIndex = lines.indexOf(energyLine);
+        const nearbyLines = [energyLine, lines[lineIndex + 1] || ''].join(' ');
+        const kcalMatch = nearbyLines.match(/(\d+(?:[.,]\d+)?)\s*kcal\b/i) || nearbyLines.match(/kcal\s*(\d+(?:[.,]\d+)?)/i);
+        kcal = kcalMatch ? Number(kcalMatch[1].replace(',', '.')) : numbersIn(nearbyLines).slice(-1)[0] ?? null;
+    }
+    return {
+        kcal,
+        proteina: findMacro(/prote[ií]nas?/i),
+        carbohidratos: findMacro(/hidratos de carbono|carbohidratos|gl[uú]cidos/i, /az[uú]cares|fibra/i),
+        grasas: findMacro(/grasas?/i, /saturad|trans|monoinsaturad|poliinsaturad/i),
+    };
+}
+
 export default function AddMealScreen({ onNavigate }) {
     const [loading, setLoading] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -42,6 +92,8 @@ export default function AddMealScreen({ onNavigate }) {
     const [newCarbs, setNewCarbs] = useState('');
     const [newGrasas, setNewGrasas] = useState('');
     const [labelVerified, setLabelVerified] = useState(false);
+    const [readingLabel, setReadingLabel] = useState(false);
+    const [ocrProgress, setOcrProgress] = useState('');
 
     const todayStr = new Date().toISOString().split('T')[0];
 
@@ -111,7 +163,56 @@ export default function AddMealScreen({ onNavigate }) {
         setNewCarbs('');
         setNewGrasas('');
         setLabelVerified(false);
+        setOcrProgress('');
         setCreateModalVisible(true);
+    };
+
+    const handleReadLabelPhoto = async () => {
+        if (Platform.OS !== 'web') {
+            Alert.alert('Abre Organizator en Safari', 'El lector OCR sin conexión a una API está disponible en la versión web.');
+            return;
+        }
+        try {
+            setReadingLabel(true);
+            setOcrProgress('Abriendo cámara…');
+            const photo = await pickPhotoInBrowser();
+            if (!photo) return;
+
+            setOcrProgress('Reconociendo texto en el dispositivo…');
+            const { createWorker } = await import('tesseract.js');
+            const worker = await createWorker('spa', 1, {
+                logger: ({ status, progress }) => {
+                    const percent = Number.isFinite(progress) ? ` ${Math.round(progress * 100)}%` : '';
+                    setOcrProgress(`${status || 'Leyendo etiqueta'}${percent}`);
+                },
+            });
+            let text = '';
+            try {
+                const result = await worker.recognize(photo);
+                text = result.data.text || '';
+            } finally {
+                await worker.terminate();
+            }
+
+            const values = getNutritionValuesFromText(text);
+            if (values.kcal != null) setNewKcal(String(values.kcal));
+            if (values.proteina != null) setNewProt(String(values.proteina));
+            if (values.carbohidratos != null) setNewCarbs(String(values.carbohidratos));
+            if (values.grasas != null) setNewGrasas(String(values.grasas));
+            setLabelVerified(false);
+            const detected = [values.kcal, values.proteina, values.carbohidratos, values.grasas].filter((value) => value != null).length;
+            Alert.alert(
+                detected ? 'Lectura OCR lista' : 'No se detectaron valores',
+                detected
+                    ? `He encontrado ${detected} de 4 valores. Revisa que correspondan a 100 g y corrige cualquier lectura antes de guardar.`
+                    : 'Prueba otra foto enfocada, con buena luz y la tabla nutricional ocupando más espacio, o introduce los valores manualmente.',
+            );
+        } catch (error) {
+            Alert.alert('No se pudo leer la etiqueta', error?.message || 'Comprueba la conexión e inténtalo otra vez.');
+        } finally {
+            setReadingLabel(false);
+            setOcrProgress('');
+        }
     };
 
     const handleSaveCustomFood = async () => {
@@ -430,6 +531,13 @@ export default function AddMealScreen({ onNavigate }) {
                             onChangeText={(value) => { setNewNombre(value); setLabelVerified(false); }}
                         />
 
+                        <TouchableOpacity style={styles.ocrButton} onPress={handleReadLabelPhoto} disabled={readingLabel}>
+                            {readingLabel
+                                ? <><ActivityIndicator color="#000" /><Text style={styles.ocrButtonText}>{ocrProgress || 'Leyendo etiqueta…'}</Text></>
+                                : <Text style={styles.ocrButtonText}>📷 Fotografiar y leer valores</Text>}
+                        </TouchableOpacity>
+                        <Text style={styles.ocrHint}>El texto se reconoce en este dispositivo. Revisa los valores por 100 g antes de guardarlos.</Text>
+
                         <Text style={styles.modalLabel}>Categoría</Text>
                         <View style={styles.catRow}>
                             {FOOD_CATEGORIES.map((cat) => (
@@ -707,6 +815,9 @@ const styles = StyleSheet.create({
     verifyBox: { width: 22, height: 22, textAlign: 'center', textAlignVertical: 'center', borderRadius: 5, borderColor: '#34D399', borderWidth: 1, color: '#34D399', fontWeight: '700' },
     verifyText: { color: '#A1A1AA', fontSize: 12, flex: 1 },
     modalLabel: { color: '#A1A1AA', fontSize: 12, fontWeight: '600', marginBottom: 6 },
+    ocrButton: { backgroundColor: '#34D399', borderRadius: 10, paddingVertical: 11, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginBottom: 7 },
+    ocrButtonText: { color: '#000000', fontSize: 13, fontWeight: '700', textAlign: 'center' },
+    ocrHint: { color: '#71717A', fontSize: 11, lineHeight: 15, marginBottom: 12 },
     modalInput: {
         backgroundColor: '#18181C',
         borderRadius: 12,
