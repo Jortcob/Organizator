@@ -17,6 +17,7 @@ import {
     deleteWorkSession,
     updateProfileAndGoals,
     hasWorkSessionEnded,
+    getCompletedScheduledWork,
 } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
 import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
@@ -39,8 +40,12 @@ function calcSpanMinutes(startStr, endStr) {
     return 1440 - s + e;
 }
 
+function getLocalDateString(date = new Date()) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 export default function WorkScreen({ onNavigate }) {
-    const todayDefault = new Date().toISOString().split('T')[0];
+    const todayDefault = getLocalDateString();
 
     const [isTimerRunning, setIsTimerRunning] = useState(false);
     const [isOnBreak, setIsOnBreak] = useState(false);
@@ -51,6 +56,7 @@ export default function WorkScreen({ onNavigate }) {
     const [liveNote, setLiveNote] = useState('');
 
     const [sessions, setSessions] = useState([]);
+    const [workProfile, setWorkProfile] = useState({});
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
 
@@ -151,6 +157,7 @@ export default function WorkScreen({ onNavigate }) {
         getStoreState().then((s) => {
             if (mounted) {
                 setSessions(s.workSessions || []);
+                setWorkProfile(s.profile || {});
                 const p = s.profile || {};
                 const loadedSchedule = getWeeklySchedule(p);
                 setWeeklySchedule(loadedSchedule);
@@ -176,7 +183,10 @@ export default function WorkScreen({ onNavigate }) {
             }
         });
         const unsub = subscribeStore((s) => {
-            if (mounted) setSessions([...(s.workSessions || [])]);
+            if (mounted) {
+                setSessions([...(s.workSessions || [])]);
+                setWorkProfile(s.profile || {});
+            }
         });
         return () => {
             mounted = false;
@@ -379,22 +389,49 @@ export default function WorkScreen({ onNavigate }) {
         confirmDestructiveAction('Eliminar registro', '¿Quieres borrar esta jornada?', () => deleteWorkSession(id));
     };
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getLocalDateString();
     const yesterdayDate = new Date();
     yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-    const yesterdayStr = yesterdayDate.toISOString().split('T')[0];
+    const yesterdayStr = getLocalDateString(yesterdayDate);
 
+    const historyStart = new Date();
+    historyStart.setDate(historyStart.getDate() - 30);
+    const historyStartStr = getLocalDateString(historyStart);
+    const scheduledRows = getCompletedScheduledWork({ profile: workProfile, workSessions: sessions }, historyStartStr, todayStr)
+        .map((day) => {
+            const dayKey = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'][new Date(`${day.fecha}T12:00:00`).getDay()];
+            const ranges = workProfile.horario_semanal?.[dayKey] || [];
+            return {
+                id: `scheduled-${day.fecha}`,
+                fecha: day.fecha,
+                turno1_inicio: ranges[0]?.inicio || '',
+                turno1_fin: ranges[0]?.fin || '',
+                jornada_partida: ranges.length > 1,
+                turno2_inicio: ranges[1]?.inicio || '',
+                turno2_fin: ranges[1]?.fin || '',
+                horas_ordinarias: day.horas,
+                horas_extra: 0,
+                precio_hora: Number(workProfile.precio_hora) || 0,
+                ingreso_generado: day.ingreso,
+                horarioAutomatico: true,
+            };
+        });
+    const visibleSessions = [...sessions, ...scheduledRows]
+        .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
+        .slice(0, 5);
     const todaySessions = sessions.filter((s) => (s.fecha || '').startsWith(todayStr));
     const completedTodaySessions = todaySessions.filter((session) => hasWorkSessionEnded(session));
+    const todayScheduled = scheduledRows.filter((session) => session.fecha === todayStr);
     const todayHours = completedTodaySessions.reduce((acc, s) => {
         if (s.horas_ordinarias !== undefined || s.horas_extra !== undefined) {
             return acc + (Number(s.horas_ordinarias) || 0) + (Number(s.horas_extra) || 0);
         }
         const diff = new Date(s.hora_fin) - new Date(s.hora_inicio);
         return acc + Math.max(0, diff / 3600000);
-    }, 0);
+    }, 0) + todayScheduled.reduce((sum, session) => sum + session.horas_ordinarias, 0);
     const todayBreaks = completedTodaySessions.reduce((acc, s) => acc + (Number(s.descanso_minutos) || 0), 0);
-    const todayIncome = completedTodaySessions.reduce((acc, s) => acc + (Number(s.ingreso_generado) || 0), 0);
+    const todayIncome = completedTodaySessions.reduce((acc, s) => acc + (Number(s.ingreso_generado) || 0), 0)
+        + todayScheduled.reduce((sum, session) => sum + session.ingreso_generado, 0);
 
     return (
         <View style={styles.container}>
@@ -556,12 +593,12 @@ export default function WorkScreen({ onNavigate }) {
                     <Text style={styles.sectionTitle}>Últimas jornadas</Text>
                     {loading ? (
                         <ActivityIndicator color="#38BDF8" />
-                    ) : sessions.length === 0 ? (
+                    ) : visibleSessions.length === 0 ? (
                         <View style={styles.emptyCard}>
                             <Text style={styles.emptyText}>No hay jornadas registradas todavía.</Text>
                         </View>
                     ) : (
-                        sessions.map((item) => {
+                        visibleSessions.map((item) => {
                             const completed = hasWorkSessionEnded(item);
                             const netHrs = (item.horas_ordinarias !== undefined || item.horas_extra !== undefined)
                                 ? (Number(item.horas_ordinarias) || 0) + (Number(item.horas_extra) || 0)
@@ -594,7 +631,7 @@ export default function WorkScreen({ onNavigate }) {
                                             )}
                                         </View>
                                         <Text style={styles.sessionSub}>
-                                            {horarioStr ? `${horarioStr} · ` : ''}
+                                            {item.horarioAutomatico ? 'Horario habitual · ' : ''}{horarioStr ? `${horarioStr} · ` : ''}
                                             {item.descanso_minutos ? `Desc. ${item.descanso_minutos}m · ` : ''}
                                             {item.precio_hora} €/h
                                             {Number(item.horas_extra) > 0 && item.precio_hora_extra
@@ -611,12 +648,12 @@ export default function WorkScreen({ onNavigate }) {
                                         <Text style={[styles.sessionIncome, !completed && styles.pendingIncome]}>
                                             {completed ? `+${Number(item.ingreso_generado || 0).toFixed(2)} €` : `Pendiente · ${Number(item.ingreso_generado || 0).toFixed(2)} €`}
                                         </Text>
-                                        <TouchableOpacity
+                                        {!item.horarioAutomatico && <TouchableOpacity
                                             style={styles.deleteBtn}
                                             onPress={() => handleDelete(item.id)}
                                         >
                                             <Text style={styles.deleteText}>✕</Text>
-                                        </TouchableOpacity>
+                                        </TouchableOpacity>}
                                     </View>
                                 </View>
                             );

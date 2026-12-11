@@ -15,6 +15,44 @@ const getUserStorageKey = (email) =>
 
 const getTodayStr = () => new Date().toISOString().split('T')[0];
 
+const localDateString = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+export function getCompletedScheduledWork(state, startStr, endStr, now = new Date()) {
+    const profile = state?.profile || {};
+    const schedule = profile.horario_semanal || {};
+    const dayKeys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+    const rate = Number(profile.precio_hora) || 0;
+    if (!rate) return [];
+    const existingDates = new Set((state.workSessions || []).map((session) => getDateOnly(session.fecha || session.hora_inicio)));
+    const today = localDateString(now);
+    const first = new Date(`${startStr}T12:00:00`);
+    const result = [];
+    for (let cursor = first; localDateString(cursor) <= today && localDateString(cursor) <= endStr; cursor.setDate(cursor.getDate() + 1)) {
+        const date = localDateString(cursor);
+        if (existingDates.has(date)) continue;
+        const ranges = Array.isArray(schedule[dayKeys[cursor.getDay()]]) ? schedule[dayKeys[cursor.getDay()]] : [];
+        if (!ranges.length) continue;
+        const endAt = ranges.reduce((latest, range) => {
+            const match = String(range?.fin || '').match(/^(\d{2}):(\d{2})$/);
+            if (!match) return latest;
+            const end = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate(), Number(match[1]), Number(match[2]));
+            if (range.inicio && range.fin < range.inicio) end.setDate(end.getDate() + 1);
+            return Math.max(latest, end.getTime());
+        }, 0);
+        if (!endAt || endAt > now.getTime()) continue;
+        const minutes = ranges.reduce((sum, range) => {
+            const start = String(range?.inicio || '').match(/^(\d{2}):(\d{2})$/);
+            const end = String(range?.fin || '').match(/^(\d{2}):(\d{2})$/);
+            if (!start || !end) return sum;
+            let duration = (Number(end[1]) * 60 + Number(end[2])) - (Number(start[1]) * 60 + Number(start[2]));
+            if (duration < 0) duration += 1440;
+            return sum + duration;
+        }, 0);
+        if (minutes > 0) result.push({ fecha: date, horas: minutes / 60, ingreso: Number((minutes / 60 * rate).toFixed(2)) });
+    }
+    return result;
+}
+
 
 
 export function calculateAge(fechaNacimiento) {
@@ -666,8 +704,10 @@ export async function syncFromSupabase() {
 
 async function getCurrentUserId() {
     try {
-        const { data: { user } } = await supabase.auth.getUser();
-        return user?.id || null;
+        // The persisted auth session already contains the user id. Avoid an
+        // extra network round trip before every write (notably on mobile).
+        const { data: { session } } = await supabase.auth.getSession();
+        return session?.user?.id || null;
     } catch {
         return null;
     }
@@ -1051,8 +1091,15 @@ export async function clearAllLocalData() {
 
 // Cálculo de rangos de fecha según periodo: 'diario' | 'semanal' | 'mensual' | 'anual'
 export function getDateRangeForPeriod(period) {
+    if (period && typeof period === 'object' && period.startStr && period.endStr) {
+        return {
+            startStr: period.startStr,
+            endStr: period.endStr,
+            label: period.label || `${period.startStr} – ${period.endStr}`,
+        };
+    }
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
+    const todayStr = localDateString(now);
 
     if (period === 'diario') {
         return { startStr: todayStr, endStr: todayStr, label: 'Hoy' };
@@ -1062,21 +1109,24 @@ export function getDateRangeForPeriod(period) {
         const day = now.getDay() === 0 ? 6 : now.getDay() - 1;
         const start = new Date(now);
         start.setDate(now.getDate() - day);
-        return { startStr: start.toISOString().split('T')[0], endStr: todayStr, label: 'Esta semana' };
+        return { startStr: localDateString(start), endStr: todayStr, label: 'Esta semana' };
     }
 
     if (period === 'mensual') {
         const start = new Date(now.getFullYear(), now.getMonth(), 1);
-        return { startStr: start.toISOString().split('T')[0], endStr: todayStr, label: 'Este mes' };
+        return { startStr: localDateString(start), endStr: todayStr, label: 'Este mes' };
     }
 
     const start = new Date(now.getFullYear(), 0, 1);
-    return { startStr: start.toISOString().split('T')[0], endStr: todayStr, label: `Año ${now.getFullYear()}` };
+    return { startStr: localDateString(start), endStr: todayStr, label: `Año ${now.getFullYear()}` };
 }
 
 function getDateOnly(dateOrIso) {
     if (!dateOrIso) return '';
-    return String(dateOrIso).split('T')[0];
+    const raw = String(dateOrIso);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const parsed = new Date(raw);
+    return Number.isFinite(parsed.getTime()) ? localDateString(parsed) : raw.split('T')[0];
 }
 
 function getWorkSessionEndTimestamp(session) {
@@ -1107,10 +1157,30 @@ function armWorkCompletionNotification() {
     if (workCompletionTimer) clearTimeout(workCompletionTimer);
     workCompletionTimer = null;
     const now = Date.now();
-    const nextEnd = (memoryState?.workSessions || [])
+    const recordedEnd = (memoryState?.workSessions || [])
         .map(getWorkSessionEndTimestamp)
         .filter((timestamp) => timestamp != null && timestamp > now)
         .sort((a, b) => a - b)[0];
+    const scheduledEnds = [];
+    const profile = memoryState?.profile || {};
+    const schedule = profile.horario_semanal || {};
+    const dayKeys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+    const recordedDates = new Set((memoryState?.workSessions || []).map((session) => getDateOnly(session.fecha || session.hora_inicio)));
+    for (let offset = 0; offset < 8; offset += 1) {
+        const day = new Date();
+        day.setDate(day.getDate() + offset);
+        const date = localDateString(day);
+        if (recordedDates.has(date)) continue;
+        const ranges = schedule[dayKeys[day.getDay()]] || [];
+        ranges.forEach((range) => {
+            const match = String(range?.fin || '').match(/^(\d{2}):(\d{2})$/);
+            if (!match) return;
+            const end = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Number(match[1]), Number(match[2]));
+            if (range.inicio && range.fin < range.inicio) end.setDate(end.getDate() + 1);
+            if (end.getTime() > now) scheduledEnds.push(end.getTime());
+        });
+    }
+    const nextEnd = [recordedEnd, ...scheduledEnds].filter((value) => value != null).sort((a, b) => a - b)[0];
     if (!nextEnd) return;
     const maxTimeout = 2_147_000_000;
     workCompletionTimer = setTimeout(() => {
@@ -1134,6 +1204,26 @@ export function computePeriodMetrics(state, period = 'diario') {
     const filteredWork = (state.workSessions || []).filter((w) =>
         inRange(w.fecha || w.hora_inicio) && hasWorkSessionEnded(w)
     );
+    const scheduledWork = getCompletedScheduledWork(state, startStr, endStr);
+    const scheduledRecords = scheduledWork.map((day) => {
+        const date = new Date(`${day.fecha}T12:00:00`);
+        const dayKey = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'][date.getDay()];
+        const ranges = state.profile?.horario_semanal?.[dayKey] || [];
+        return {
+            id: `scheduled-${day.fecha}`,
+            fecha: day.fecha,
+            turno1_inicio: ranges[0]?.inicio || '',
+            turno1_fin: ranges[0]?.fin || '',
+            jornada_partida: ranges.length > 1,
+            turno2_inicio: ranges[1]?.inicio || '',
+            turno2_fin: ranges[1]?.fin || '',
+            horas_ordinarias: day.horas,
+            horas_extra: 0,
+            precio_hora: Number(state.profile?.precio_hora) || 0,
+            ingreso_generado: day.ingreso,
+            horarioAutomatico: true,
+        };
+    });
     const filteredTx = (state.transactions || []).filter((t) => inRange(t.fecha));
     const filteredMeals = (state.meals || []).filter((m) => inRange(m.fecha));
     const filteredWorkouts = (state.workouts || []).filter((w) => inRange(w.fecha));
@@ -1166,6 +1256,12 @@ export function computePeriodMetrics(state, period = 'diario') {
         }
         workIncome += Number(w.ingreso_generado) || 0;
     });
+    scheduledWork.forEach((day) => {
+        workHours += day.horas;
+        ordinaryHours += day.horas;
+        workIncome += day.ingreso;
+    });
+    splitShiftCount += scheduledRecords.filter((session) => session.jornada_partida).length;
 
     // Economía
     let extraIncome = 0;
@@ -1246,7 +1342,7 @@ export function computePeriodMetrics(state, period = 'diario') {
         startStr,
         endStr,
         records: {
-            work: filteredWork,
+            work: [...filteredWork, ...scheduledRecords],
             transactions: filteredTx,
             meals: filteredMeals,
             workouts: filteredWorkouts,
@@ -1259,7 +1355,7 @@ export function computePeriodMetrics(state, period = 'diario') {
             splitShiftCount,
             income: Math.round(workIncome),
             effectiveHourlyRate: workHours > 0 ? Math.round(workIncome / workHours) : 0,
-            sessionsCount: filteredWork.length,
+            sessionsCount: filteredWork.length + scheduledRecords.length,
         },
         economy: {
             totalIncome: Math.round(totalIncome),

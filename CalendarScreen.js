@@ -21,11 +21,13 @@ import {
     deleteWorkoutRecord,
     deleteTransaction,
     hasWorkSessionEnded,
+    getCompletedScheduledWork,
 } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
 import { confirmDestructiveAction } from './confirmAction';
 
 const WEEKDAYS = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
+const localDateString = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 const APPT_TYPES = ['Cita', 'Reunión', 'Tarea'];
 
@@ -37,7 +39,7 @@ const APPT_STATUSES = [
 ];
 
 export default function CalendarScreen({ onNavigate }) {
-    const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
+    const [selectedDate, setSelectedDate] = useState(() => localDateString(new Date()));
     const [currentMonth] = useState(() => new Date());
     const [storeState, setStoreState] = useState(null);
 
@@ -80,21 +82,25 @@ export default function CalendarScreen({ onNavigate }) {
             }
         });
         (storeState.workSessions || []).forEach((w) => mark(w.fecha || w.hora_inicio, 'hasActivity'));
+        const monthStart = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1);
+        const monthEnd = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0);
+        getCompletedScheduledWork(storeState, localDateString(monthStart), localDateString(monthEnd))
+            .forEach((day) => mark(day.fecha, 'hasActivity'));
         (storeState.meals || []).forEach((m) => mark(m.fecha, 'hasActivity'));
         (storeState.workouts || []).forEach((w) => mark(w.fecha, 'hasActivity'));
         (storeState.transactions || []).forEach((t) => mark(t.fecha, 'hasActivity'));
         return map;
-    }, [storeState]);
+    }, [storeState, currentMonth]);
 
     const daysInMonth = useMemo(() => {
         const year = currentMonth.getFullYear();
         const month = currentMonth.getMonth();
         const date = new Date(year, month, 1);
         const days = [];
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = localDateString(new Date());
 
         while (date.getMonth() === month) {
-            const dateStr = date.toISOString().split('T')[0];
+            const dateStr = localDateString(date);
             days.push({
                 dateStr,
                 dayNum: date.getDate(),
@@ -119,6 +125,7 @@ export default function CalendarScreen({ onNavigate }) {
             : [];
 
         const work = (storeState.workSessions || []).filter((w) => matchDate(w.fecha || w.hora_inicio));
+        const scheduledWork = getCompletedScheduledWork(storeState, selectedDate, selectedDate);
         const meals = (storeState.meals || []).filter((m) => matchDate(m.fecha));
         const workouts = (storeState.workouts || []).filter((w) => matchDate(w.fecha));
         const transactions = (storeState.transactions || []).filter((t) => matchDate(t.fecha));
@@ -133,6 +140,10 @@ export default function CalendarScreen({ onNavigate }) {
                 workHours += Math.max(0, (new Date(w.hora_fin) - new Date(w.hora_inicio)) / 3600000);
             }
             workIncome += Number(w.ingreso_generado || 0);
+        });
+        scheduledWork.forEach((day) => {
+            workHours += day.horas;
+            workIncome += day.ingreso;
         });
 
         let manualIncome = 0;
@@ -177,6 +188,22 @@ export default function CalendarScreen({ onNavigate }) {
                 title: w.nota ? `Jornada · ${w.nota}` : completed ? 'Jornada laboral' : 'Jornada planificada',
                 details: `${hrs} h (${w.precio_hora} €/h)${Number(w.horas_extra) > 0 ? ` · +${w.horas_extra}h extra` : ''}`,
                 badge: completed ? `+${Number(w.ingreso_generado || 0).toFixed(0)} €` : `Pendiente · ${Number(w.ingreso_generado || 0).toFixed(0)} €`,
+                color: '#38BDF8',
+            });
+        });
+        scheduledWork.forEach((day) => {
+            const dayRanges = storeState.profile?.horario_semanal?.[selectedWeekdayKey] || [];
+            const startTime = dayRanges[0]?.inicio || '09:00';
+            const rate = Number(storeState.profile?.precio_hora) || 0;
+            events.push({
+                id: `scheduled-work-${day.fecha}`,
+                recordType: 'scheduledWork',
+                isScheduled: true,
+                time: startTime,
+                category: 'Trabajo · Horario habitual',
+                title: 'Jornada laboral',
+                details: `${day.horas.toFixed(1)} h (${rate} €/h)`,
+                badge: `+${day.ingreso.toFixed(0)} €`,
                 color: '#38BDF8',
             });
         });
@@ -557,9 +584,9 @@ export default function CalendarScreen({ onNavigate }) {
                                             </View>
                                         </View>
                                         <Text style={styles.eventTime}>{ev.time}</Text>
-                                        <TouchableOpacity onPress={() => handleDeleteEvent(ev)} style={{ marginLeft: 10 }} accessibilityLabel={`Eliminar ${ev.title}`}>
+                                        {!ev.isScheduled && <TouchableOpacity onPress={() => handleDeleteEvent(ev)} style={{ marginLeft: 10 }} accessibilityLabel={`Eliminar ${ev.title}`}>
                                             <Text style={styles.deleteText}>✕</Text>
-                                        </TouchableOpacity>
+                                        </TouchableOpacity>}
                                     </View>
                                     <Text style={styles.eventTitle}>{ev.title}</Text>
                                     {ev.details ? (

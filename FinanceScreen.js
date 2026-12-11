@@ -17,6 +17,7 @@ import {
     deleteTransaction,
     computePeriodMetrics,
     hasWorkSessionEnded,
+    getCompletedScheduledWork,
 } from './dataStore';
 import { confirmDestructiveAction } from './confirmAction';
 
@@ -99,12 +100,25 @@ export default function FinanceScreen({ onNavigate }) {
             });
         });
 
+        const scheduledDays = getCompletedScheduledWork(storeState, monthMetrics.startStr, monthMetrics.endStr);
+        scheduledDays.forEach((day) => {
+            list.push({
+                id: `scheduled-${day.fecha}`,
+                isAutoWork: true,
+                date: new Date(`${day.fecha}T12:00:00`),
+                type: 'ingreso',
+                category: 'Jornada programada',
+                amount: day.ingreso,
+                description: `${day.horas.toFixed(1)}h según tu horario habitual`,
+            });
+        });
+
         list.sort((a, b) => b.date - a.date);
 
         if (filterTab === 'expense') return list.filter((i) => i.type === 'gasto');
         if (filterTab === 'income') return list.filter((i) => i.type === 'ingreso');
         return list;
-    }, [storeState, filterTab]);
+    }, [storeState, filterTab, monthMetrics]);
 
     const handleSaveTx = async () => {
         const amount = parseFloat(txAmount);

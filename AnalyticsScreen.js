@@ -13,13 +13,17 @@ import {
     computePeriodMetrics,
     generateCategoryAnalysis,
 } from './dataStore';
+import DateTimePickerField from './DateTimePickerField';
 
 const PERIODS = [
     { id: 'diario', label: 'Hoy' },
     { id: 'semanal', label: 'Semana' },
     { id: 'mensual', label: 'Mes' },
     { id: 'anual', label: 'Año' },
+    { id: 'personalizado', label: 'Fechas' },
 ];
+
+const localDateString = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 const CATEGORIES = [
     { id: 'general', label: 'General', color: '#FAFAFA' },
@@ -33,6 +37,16 @@ export default function AnalyticsScreen() {
     const [storeState, setStoreState] = useState(null);
     const [period, setPeriod] = useState('semanal');
     const [category, setCategory] = useState('general');
+    const [customStart, setCustomStart] = useState(() => {
+        const date = new Date();
+        date.setDate(1);
+        return localDateString(date);
+    });
+    const [customEnd, setCustomEnd] = useState(() => localDateString());
+
+    const selectedPeriod = useMemo(() => period === 'personalizado'
+        ? { id: 'personalizado', startStr: customStart, endStr: customEnd, label: `${customStart} – ${customEnd}` }
+        : period, [period, customStart, customEnd]);
 
     useEffect(() => {
         let mounted = true;
@@ -50,13 +64,27 @@ export default function AnalyticsScreen() {
 
     const metrics = useMemo(() => {
         if (!storeState) return null;
-        return computePeriodMetrics(storeState, period);
-    }, [storeState, period]);
+        return computePeriodMetrics(storeState, selectedPeriod);
+    }, [storeState, selectedPeriod]);
 
     const analysis = useMemo(() => {
         if (!storeState) return null;
-        return generateCategoryAnalysis(storeState, period, category);
-    }, [storeState, period, category]);
+        return generateCategoryAnalysis(storeState, selectedPeriod, category);
+    }, [storeState, selectedPeriod, category]);
+
+    const updateCustomStart = (value) => {
+        const today = localDateString();
+        const safeValue = value > today ? today : value;
+        setCustomStart(safeValue);
+        if (safeValue > customEnd) setCustomEnd(safeValue);
+    };
+
+    const updateCustomEnd = (value) => {
+        const today = localDateString();
+        const safeValue = value > today ? today : value;
+        setCustomEnd(safeValue);
+        if (safeValue < customStart) setCustomStart(safeValue);
+    };
 
     const combinedRecords = useMemo(() => {
         if (!metrics) return [];
@@ -168,6 +196,34 @@ export default function AnalyticsScreen() {
                             );
                         })}
                     </View>
+
+                    {period === 'personalizado' && (
+                        <View style={styles.customRangeCard}>
+                            <Text style={styles.customRangeTitle}>Resumen de fechas</Text>
+                            <View style={styles.customRangeRow}>
+                                <View style={styles.customDateField}>
+                                    <Text style={styles.customDateLabel}>Desde</Text>
+                                    <DateTimePickerField
+                                        mode="date"
+                                        value={customStart}
+                                        onChange={updateCustomStart}
+                                        style={styles.customDateInput}
+                                        accessibilityLabel="Fecha inicial del resumen"
+                                    />
+                                </View>
+                                <View style={styles.customDateField}>
+                                    <Text style={styles.customDateLabel}>Hasta</Text>
+                                    <DateTimePickerField
+                                        mode="date"
+                                        value={customEnd}
+                                        onChange={updateCustomEnd}
+                                        style={styles.customDateInput}
+                                        accessibilityLabel="Fecha final del resumen"
+                                    />
+                                </View>
+                            </View>
+                        </View>
+                    )}
 
                     {/* Selector de categoría individual */}
                     <ScrollView
@@ -346,6 +402,46 @@ const styles = StyleSheet.create({
     periodTextActive: {
         color: '#FAFAFA',
         fontWeight: '700',
+    },
+    customRangeCard: {
+        backgroundColor: '#111114',
+        borderRadius: 16,
+        padding: 14,
+        borderWidth: 1,
+        borderColor: '#232329',
+        marginTop: -7,
+        marginBottom: 18,
+    },
+    customRangeTitle: {
+        color: '#FAFAFA',
+        fontSize: 13,
+        fontWeight: '700',
+        marginBottom: 10,
+    },
+    customRangeRow: {
+        flexDirection: 'row',
+        gap: 10,
+    },
+    customDateField: {
+        flex: 1,
+        minWidth: 0,
+    },
+    customDateLabel: {
+        color: '#A1A1AA',
+        fontSize: 11,
+        marginBottom: 6,
+    },
+    customDateInput: {
+        width: '100%',
+        minHeight: 42,
+        backgroundColor: '#18181C',
+        borderWidth: 1,
+        borderColor: '#303038',
+        borderRadius: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        color: '#FAFAFA',
+        fontSize: 13,
     },
     summaryCard: {
         backgroundColor: '#111114',
