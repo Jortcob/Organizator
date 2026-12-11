@@ -198,10 +198,6 @@ export const createDefaultProfile = () => ({
     aviso_entreno_minutos: 30,
 
     // Meta
-    ai_provider: 'gemini',
-    ai_api_key: '',
-    // Campo legado: se conserva para migrar perfiles existentes.
-    gemini_api_key: '',
     onboarding_completed: false,
     onboarding_step: 1,
     onboarding_skipped: false,

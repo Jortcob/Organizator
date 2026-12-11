@@ -58,12 +58,6 @@ export default function ProfileScreen({ onNavigate }) {
     const [recordsPersonales, setRecordsPersonales] = useState('');
     const [lesiones, setLesiones] = useState('');
 
-    // Configuración Asistente e IA
-    const [gimnasioNombre, setGimnasioNombre] = useState('');
-    const [horarioPreferido, setHorarioPreferido] = useState('tarde');
-    const [aiProvider, setAiProvider] = useState('gemini');
-    const [aiApiKey, setAiApiKey] = useState('');
-
     // Estado de sesión
     const [userEmail, setUserEmail] = useState(null);
 
@@ -106,11 +100,6 @@ export default function ProfileScreen({ onNavigate }) {
             setRutinaDetalle(p.rutina_detalle || '');
             setRecordsPersonales(p.records_personales || '');
             setLesiones(p.lesiones_limitaciones || '');
-
-            setGimnasioNombre(p.gimnasio_nombre || '');
-            setHorarioPreferido(p.horario_preferido_gym || 'tarde');
-            setAiProvider(p.ai_provider || 'gemini');
-            setAiApiKey(p.ai_api_key || p.gemini_api_key || '');
 
             const session = await getAuthSession();
             if (session?.email || p.correo) {
@@ -163,11 +152,6 @@ export default function ProfileScreen({ onNavigate }) {
                 records_personales: recordsPersonales.trim(),
                 lesiones_limitaciones: lesiones.trim(),
 
-                gimnasio_nombre: gimnasioNombre.trim(),
-                horario_preferido_gym: horarioPreferido,
-                ai_provider: aiProvider,
-                ai_api_key: aiApiKey.trim(),
-                gemini_api_key: aiProvider === 'gemini' ? aiApiKey.trim() : '',
             });
             setSavedBanner(true);
             setTimeout(() => setSavedBanner(false), 3000);
@@ -268,7 +252,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 />
                             </View>
                             <View style={[styles.inputGroup, { flex: 1 }]}>
-                                <Text style={styles.label}>Ciudad (clima real)</Text>
+                            <Text style={styles.label}>Ciudad</Text>
                                 <TextInput
                                     style={styles.input}
                                     value={ciudad}
@@ -513,75 +497,6 @@ export default function ProfileScreen({ onNavigate }) {
                                 placeholder="30"
                                 placeholderTextColor="#52525B"
                             />
-                        </View>
-                    </View>
-
-                    {/* Asistente Personal e IA */}
-                    <View style={styles.card}>
-                        <Text style={styles.cardTitle}>Asistente Personal e IA</Text>
-                        <Text style={styles.cardSub}>
-                            La app puede consultar el clima y mostrar huecos según tu horario confirmado y tus citas. No dispone de datos verificados de afluencia del gimnasio.
-                        </Text>
-
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Tu gimnasio habitual</Text>
-                            <TextInput
-                                style={styles.input}
-                                value={gimnasioNombre}
-                                onChangeText={setGimnasioNombre}
-                                placeholder="Basic-Fit Centro, McFit, Gimnasio Municipal..."
-                                placeholderTextColor="#52525B"
-                            />
-                        </View>
-
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Momento preferido para entrenar</Text>
-                            <View style={styles.prefRow}>
-                                {[
-                                    { id: 'mañana', label: 'Mañana' },
-                                    { id: 'mediodia', label: 'Mediodía' },
-                                    { id: 'tarde', label: 'Tarde' },
-                                    { id: 'noche', label: 'Noche' },
-                                ].map((p) => (
-                                    <TouchableOpacity
-                                        key={p.id}
-                                        style={[styles.prefPill, horarioPreferido === p.id && styles.prefPillActive]}
-                                        onPress={() => setHorarioPreferido(p.id)}
-                                    >
-                                        <Text style={[styles.prefPillText, horarioPreferido === p.id && styles.prefPillTextActive]}>
-                                            {p.label}
-                                        </Text>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
-                        </View>
-
-                        <View style={styles.inputGroupLast}>
-                            <Text style={styles.label}>Proveedor de IA</Text>
-                            <View style={styles.prefRow}>
-                                {[
-                                    { id: 'gemini', label: 'Gemini' },
-                                    { id: 'openai', label: 'ChatGPT' },
-                                    { id: 'claude', label: 'Claude' },
-                                    { id: 'deepseek', label: 'DeepSeek' },
-                                ].map((provider) => (
-                                    <TouchableOpacity key={provider.id} style={[styles.prefPill, aiProvider === provider.id && styles.prefPillActive]} onPress={() => setAiProvider(provider.id)}>
-                                        <Text style={[styles.prefPillText, aiProvider === provider.id && styles.prefPillTextActive]}>{provider.label}</Text>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
-                            <Text style={styles.label}>Tu clave API de {aiProvider === 'openai' ? 'OpenAI' : aiProvider === 'claude' ? 'Anthropic' : aiProvider === 'deepseek' ? 'DeepSeek' : 'Google Gemini'}</Text>
-                            <TextInput
-                                style={styles.input}
-                                value={aiApiKey}
-                                onChangeText={setAiApiKey}
-                                placeholder="Pega aquí tu clave API"
-                                placeholderTextColor="#52525B"
-                                secureTextEntry
-                            />
-                            <Text style={styles.helpText}>
-                                Cada usuario conecta su propia cuenta y paga el uso directamente al proveedor. La clave se guarda en tu perfil.
-                            </Text>
                         </View>
                     </View>
 

@@ -15,7 +15,6 @@ import {
     computePeriodMetrics,
     evaluateGoalsAndAdvice,
 } from './dataStore';
-import { fetchWeather, calculateGymRecommendation } from './aiAssistant';
 
 const PERIODS = [
     { id: 'diario', label: 'Hoy' },
@@ -28,16 +27,6 @@ export default function DashboardScreen({ onNavigate }) {
     const [storeState, setStoreState] = useState(null);
     const [refreshing, setRefreshing] = useState(false);
     const [period, setPeriod] = useState('diario');
-    const [weatherData, setWeatherData] = useState(null);
-    const [gymRec, setGymRec] = useState(null);
-
-    const refreshAssistant = async (state) => {
-        const city = state?.profile?.ciudad || '';
-        const w = city ? await fetchWeather(city) : { unavailable: true, reason: 'Ubicación no configurada' };
-        setWeatherData(w);
-        const g = calculateGymRecommendation(state, w);
-        setGymRec(g);
-    };
 
     useEffect(() => {
         let mounted = true;
@@ -47,13 +36,11 @@ export default function DashboardScreen({ onNavigate }) {
         getStoreState().then((s) => {
             if (mounted) {
                 setStoreState({ ...s });
-                refreshAssistant(s);
             }
         });
         const unsub = subscribeStore((s) => {
             if (mounted) {
                 setStoreState({ ...s });
-                refreshAssistant(s);
             }
         });
         return () => {
@@ -66,7 +53,6 @@ export default function DashboardScreen({ onNavigate }) {
         setRefreshing(true);
         const s = await getStoreState(true);
         setStoreState({ ...s });
-        await refreshAssistant(s);
         setRefreshing(false);
     };
 
@@ -195,46 +181,15 @@ export default function DashboardScreen({ onNavigate }) {
                         >
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.onboardingReminderTitle}>
-                                    ✨ Personaliza tu IA ({storeState.profile.onboarding_step || 1}/4)
+                                    ✨ Completa tu perfil ({storeState.profile.onboarding_step || 1}/4)
                                 </Text>
                                 <Text style={styles.onboardingReminderSub}>
-                                    Completa tus datos de economía, dieta o entreno cuando quieras para afinar tus recomendaciones.
+                                    Completa tus datos de economía, dieta o entreno cuando quieras para personalizar tu experiencia.
                                 </Text>
                             </View>
                             <Text style={styles.onboardingReminderArrow}>›</Text>
                         </TouchableOpacity>
                     )}
-
-                    {/* TARJETA ASISTENTE PERSONAL 360° */}
-                    <TouchableOpacity
-                        style={styles.assistantBanner}
-                        activeOpacity={0.8}
-                        onPress={() => onNavigate && onNavigate('assistant')}
-                    >
-                        <View style={styles.assistantTopRow}>
-                            <View style={styles.assistantBadge}>
-                                <Text style={styles.assistantBadgeText}>Asistente 360° · Oportunidad hoy</Text>
-                            </View>
-                            <Text style={styles.assistantActionLink}>Abrir chat ›</Text>
-                        </View>
-
-                        <Text style={styles.assistantHeadline}>
-                            {gymRec
-                                ? `${gymRec.bestSlot ? `Según el horario confirmado, tienes una franja libre desde las ${gymRec.bestSlot.timeLabel}.` : 'Confirma tu horario laboral para calcular una franja libre.'} La afluencia no está conectada a una fuente verificable. ${gymRec.userRoutine ? `Rutina indicada: ${gymRec.userRoutine}.` : 'No has guardado una rutina personalizada.'}`
-                                : 'Cargando tus horarios y rutinas guardados...'}
-                        </Text>
-
-                        {gymRec && (
-                            <View style={styles.assistantPillsRow}>
-                                {!weatherData?.unavailable && weatherData?.temp != null && <View style={styles.assistantSmallPill}><Text style={styles.assistantSmallPillText}>{weatherData.temp}°C {weatherData.icon || ''} {weatherData.city}</Text></View>}
-                                <View style={styles.assistantSmallPill}><Text style={styles.assistantSmallPillText}>Afluencia: sin datos</Text></View>
-                                {gymRec.bestSlot && <View style={styles.assistantSmallPill}><Text style={styles.assistantSmallPillText}>🏋️ {gymRec.bestSlot.timeLabel}</Text></View>}
-                                <View style={styles.assistantSmallPill}>
-                                    <Text style={styles.assistantSmallPillText}>🎯 {gymRec.userRoutine ? 'Rutina guardada' : 'Sin rutina guardada'}</Text>
-                                </View>
-                            </View>
-                        )}
-                    </TouchableOpacity>
 
                     {/* ANILLOS DE OBJETIVOS (solo si hay objetivos configurados) */}
                     {goals.length > 0 ? (
@@ -457,61 +412,6 @@ const styles = StyleSheet.create({
     onboardingReminderArrow: {
         color: '#38BDF8',
         fontSize: 22,
-        fontWeight: '600',
-    },
-    assistantBanner: {
-        backgroundColor: '#111114',
-        borderRadius: 20,
-        padding: 16,
-        borderWidth: 1,
-        borderColor: '#232329',
-        marginBottom: 22,
-    },
-    assistantTopRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 8,
-    },
-    assistantBadge: {
-        backgroundColor: 'rgba(56, 189, 248, 0.12)',
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderRadius: 8,
-    },
-    assistantBadgeText: {
-        color: '#38BDF8',
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    assistantActionLink: {
-        color: '#A1A1AA',
-        fontSize: 12,
-        fontWeight: '600',
-    },
-    assistantHeadline: {
-        color: '#FAFAFA',
-        fontSize: 13,
-        lineHeight: 19,
-        fontWeight: '500',
-        marginBottom: 10,
-    },
-    assistantPillsRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 6,
-    },
-    assistantSmallPill: {
-        backgroundColor: '#18181C',
-        borderRadius: 8,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderWidth: 1,
-        borderColor: '#27272E',
-    },
-    assistantSmallPillText: {
-        color: '#A1A1AA',
-        fontSize: 11,
         fontWeight: '600',
     },
     section: {

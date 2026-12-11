@@ -21,100 +21,9 @@ import {
     addCustomFood,
     deleteCustomFood,
 } from './dataStore';
-import * as ImagePicker from 'expo-image-picker';
-import * as ImageManipulator from 'expo-image-manipulator';
-import { readNutritionLabelImage } from './aiAssistant';
 import { confirmDestructiveAction } from './confirmAction';
 
 const FOOD_CATEGORIES = ['Proteína', 'Carbohidrato', 'Grasa', 'Lácteo', 'Fruta', 'Otro'];
-
-function pickPhotoInBrowser() {
-    return new Promise((resolve, reject) => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = 'image/*';
-        input.setAttribute('capture', 'environment');
-        input.style.position = 'fixed';
-        input.style.left = '-10000px';
-        document.body.appendChild(input);
-
-        const cleanup = () => {
-            input.onchange = null;
-            input.oncancel = null;
-            input.remove();
-        };
-        const cancel = () => {
-            cleanup();
-            resolve({ canceled: true, assets: [] });
-        };
-
-        input.oncancel = cancel;
-        input.onchange = () => {
-            const file = input.files?.[0];
-            cleanup();
-            if (!file) {
-                resolve({ canceled: true, assets: [] });
-                return;
-            }
-
-            const uri = URL.createObjectURL(file);
-            const reader = new FileReader();
-            reader.onerror = () => {
-                URL.revokeObjectURL(uri);
-                reject(new Error('No se pudo leer la foto seleccionada.'));
-            };
-            reader.onload = () => {
-                const image = new Image();
-                image.onerror = () => {
-                    URL.revokeObjectURL(uri);
-                    reject(new Error('El navegador no pudo abrir esa imagen. Prueba con otra foto.'));
-                };
-                image.onload = () => {
-                    const maxEdge = 1800;
-                    const longestEdge = Math.max(image.naturalWidth, image.naturalHeight);
-                    const scale = longestEdge > maxEdge ? maxEdge / longestEdge : 1;
-                    const canvas = document.createElement('canvas');
-                    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-                    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-                    const context = canvas.getContext('2d');
-                    if (!context) {
-                        URL.revokeObjectURL(uri);
-                        reject(new Error('El navegador no pudo preparar la foto.'));
-                        return;
-                    }
-                    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-                    let dataUrl;
-                    try {
-                        // Normalize browser camera output to JPEG before sending
-                        // it to providers that reject HEIC or browser blob URLs.
-                        dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-                    } catch {
-                        URL.revokeObjectURL(uri);
-                        reject(new Error('No se pudo convertir la foto. Prueba a guardarla como JPEG e inténtalo otra vez.'));
-                        return;
-                    }
-                    URL.revokeObjectURL(uri);
-                    resolve({
-                        canceled: false,
-                        assets: [{
-                            uri: dataUrl,
-                            base64: dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : '',
-                            mimeType: 'image/jpeg',
-                            width: image.naturalWidth,
-                            height: image.naturalHeight,
-                        }],
-                    });
-                };
-                image.src = uri;
-            };
-            reader.readAsDataURL(file);
-        };
-
-        // Keep this synchronous call in the button gesture; Safari blocks a
-        // camera/file picker if it is opened after an awaited permission step.
-        input.click();
-    });
-}
 
 export default function AddMealScreen({ onNavigate }) {
     const [loading, setLoading] = useState(false);
@@ -133,7 +42,6 @@ export default function AddMealScreen({ onNavigate }) {
     const [newCarbs, setNewCarbs] = useState('');
     const [newGrasas, setNewGrasas] = useState('');
     const [labelVerified, setLabelVerified] = useState(false);
-    const [readingLabel, setReadingLabel] = useState(false);
 
     const todayStr = new Date().toISOString().split('T')[0];
 
@@ -204,68 +112,6 @@ export default function AddMealScreen({ onNavigate }) {
         setNewGrasas('');
         setLabelVerified(false);
         setCreateModalVisible(true);
-    };
-
-    const handleReadLabelPhoto = async () => {
-        try {
-            // On mobile web, the camera/file picker must be opened directly
-            // from the user's tap; an awaited permission request can consume
-            // Safari's user activation and prevent the picker from opening.
-            if (Platform.OS !== 'web') {
-                const permission = await ImagePicker.requestCameraPermissionsAsync();
-                if (!permission.granted) {
-                    Alert.alert('Permiso necesario', 'Permite el acceso a la cámara para fotografiar la etiqueta.');
-                    return;
-                }
-            }
-            const photo = Platform.OS === 'web'
-                ? await pickPhotoInBrowser()
-                : await ImagePicker.launchCameraAsync({
-                    mediaTypes: ImagePicker.MediaTypeOptions.Images,
-                    base64: true,
-                    quality: 0.85,
-                });
-            if (photo.canceled) return;
-            const asset = photo.assets?.[0];
-            if (!asset?.uri && !asset?.base64) throw new Error('La cámara no devolvió la imagen en un formato que se pueda leer.');
-            setReadingLabel(true);
-            let imageBase64 = asset.base64;
-            let imageMimeType = asset.mimeType || 'image/jpeg';
-            const longestEdge = Math.max(Number(asset.width) || 0, Number(asset.height) || 0);
-            if (Platform.OS !== 'web' && asset.uri) {
-                const maxEdge = 1800;
-                const actions = longestEdge > maxEdge
-                    ? [Number(asset.width) >= Number(asset.height) ? { resize: { width: maxEdge } } : { resize: { height: maxEdge } }]
-                    : [];
-                const optimized = await ImageManipulator.manipulateAsync(
-                    asset.uri,
-                    actions,
-                    { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG, base64: true },
-                );
-                imageBase64 = optimized.base64 || imageBase64;
-                imageMimeType = 'image/jpeg';
-            }
-            if (!imageBase64) throw new Error('No se pudo preparar la foto. Introdúcela manualmente o vuelve a fotografiar la etiqueta.');
-            const nutrition = await readNutritionLabelImage(imageBase64, imageMimeType, await getStoreState());
-            if (nutrition.nombre) setNewNombre(nutrition.nombre);
-            if (nutrition.kcal_100g != null) setNewKcal(String(Number(nutrition.kcal_100g.toFixed(1))));
-            if (nutrition.proteina_100g != null) setNewProt(String(Number(nutrition.proteina_100g.toFixed(1))));
-            if (nutrition.carbohidratos_100g != null) setNewCarbs(String(Number(nutrition.carbohidratos_100g.toFixed(1))));
-            if (nutrition.grasas_100g != null) setNewGrasas(String(Number(nutrition.grasas_100g.toFixed(1))));
-            setLabelVerified(false);
-            const readCount = [nutrition.kcal_100g, nutrition.proteina_100g, nutrition.carbohidratos_100g, nutrition.grasas_100g]
-                .filter((value) => value != null).length;
-            Alert.alert(
-                readCount ? 'Lectura preliminar' : 'No se reconocieron los valores',
-                readCount
-                    ? 'He rellenado los valores que pude leer por 100 g. Revisa cada uno contra la etiqueta y completa los que falten antes de confirmar.'
-                    : 'No pude leer valores por 100 g. Prueba otra foto enfocada, con buena luz y la tabla nutricional ocupando más espacio, o introdúcelos manualmente.',
-            );
-        } catch (error) {
-            Alert.alert('No se pudo leer la etiqueta', error.message);
-        } finally {
-            setReadingLabel(false);
-        }
     };
 
     const handleSaveCustomFood = async () => {
@@ -574,9 +420,6 @@ export default function AddMealScreen({ onNavigate }) {
                         <ScrollView style={{ maxHeight: '85%' }} keyboardShouldPersistTaps="handled">
                         <Text style={styles.modalTitle}>Nuevo alimento (por 100g)</Text>
                         <Text style={styles.labelHelp}>Fotografía la etiqueta para rellenar una lectura preliminar. Comprueba los datos contra el envase antes de guardarlos.</Text>
-                        <TouchableOpacity style={styles.cameraBtn} onPress={handleReadLabelPhoto} disabled={readingLabel}>
-                            {readingLabel ? <ActivityIndicator color="#000" /> : <Text style={styles.cameraBtnText}>📷 Fotografiar valores nutricionales</Text>}
-                        </TouchableOpacity>
 
                         <Text style={styles.modalLabel}>Nombre</Text>
                         <TextInput
@@ -860,8 +703,6 @@ const styles = StyleSheet.create({
     },
     modalTitle: { color: '#FAFAFA', fontSize: 18, fontWeight: '700', marginBottom: 14 },
     labelHelp: { color: '#A1A1AA', fontSize: 12, lineHeight: 17, marginBottom: 10 },
-    cameraBtn: { backgroundColor: '#34D399', borderRadius: 10, paddingVertical: 11, alignItems: 'center', marginBottom: 14 },
-    cameraBtnText: { color: '#000000', fontSize: 13, fontWeight: '700' },
     verifyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6, marginBottom: 12 },
     verifyBox: { width: 22, height: 22, textAlign: 'center', textAlignVertical: 'center', borderRadius: 5, borderColor: '#34D399', borderWidth: 1, color: '#34D399', fontWeight: '700' },
     verifyText: { color: '#A1A1AA', fontSize: 12, flex: 1 },

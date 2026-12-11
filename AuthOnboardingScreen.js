@@ -471,7 +471,7 @@ export default function AuthOnboardingScreen({
                         <Text style={styles.brandTitle}>Organizator</Text>
                         <Text style={styles.brandSub}>
                             {view === 'auth'
-                                ? 'Tu asistente personal, financiero y preparador físico con IA'
+                                ? 'Tu organizador personal, financiero y de entrenamiento'
                                 : `Hola${regNombre ? `, ${regNombre}` : ''} — adapta Organizator a tu ritmo`}
                         </Text>
                     </View>

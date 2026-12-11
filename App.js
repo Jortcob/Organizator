@@ -18,7 +18,6 @@ import AddMealScreen from './AddMealScreen';
 import WorkoutScreen from './WorkoutScreen';
 import CalendarScreen from './CalendarScreen';
 import ProfileScreen from './ProfileScreen';
-import AssistantScreen from './AssistantScreen';
 import AuthOnboardingScreen from './AuthOnboardingScreen';
 import CelebrationOverlay from './CelebrationOverlay';
 import {
@@ -31,7 +30,6 @@ import {
 
 const BOTTOM_TABS = [
     { id: 'dashboard', label: 'Inicio', icon: '🏠' },
-    { id: 'assistant', label: 'Asistente', icon: '🧠' },
     { id: 'analytics', label: 'Análisis', icon: '📊' },
     { id: 'calendar', label: 'Agenda', icon: '📅' },
     { id: 'profile', label: 'Ajustes', icon: '⚙️' },
@@ -105,8 +103,6 @@ export default function App() {
         switch (currentScreen) {
             case 'dashboard':
                 return <DashboardScreen onNavigate={setCurrentScreen} />;
-            case 'assistant':
-                return <AssistantScreen onNavigate={setCurrentScreen} />;
             case 'analytics':
                 return <AnalyticsScreen onNavigate={setCurrentScreen} />;
             case 'work':
