@@ -18,8 +18,11 @@ import {
     computePeriodMetrics,
     hasWorkSessionEnded,
     getCompletedScheduledWork,
+    getWorkPayStatus,
+    settleGeneratedWork,
 } from './dataStore';
 import { confirmDestructiveAction } from './confirmAction';
+import { THEME } from './theme';
 
 const CATEGORIES_EXPENSE = [
     { id: 'Alimentación', label: '🥩 Alimentación' },
@@ -60,13 +63,19 @@ export default function FinanceScreen({ onNavigate }) {
         };
     }, []);
 
-    const monthMetrics = useMemo(() => computePeriodMetrics(storeState, 'mensual'), [storeState]);
+    const monthMetrics = useMemo(() => computePeriodMetrics(storeState, 'balance'), [storeState]);
 
     const unifiedFeed = useMemo(() => {
         if (!storeState) return [];
         const list = [];
 
-        (storeState.transactions || []).forEach((tx) => {
+        const inCycle = (d) => {
+            const day = String(d || '').slice(0, 10);
+            return day >= monthMetrics.startStr && day <= monthMetrics.endStr;
+        };
+        const profile = storeState.profile || {};
+
+        (storeState.transactions || []).filter((tx) => inCycle(tx.fecha)).forEach((tx) => {
             list.push({
                 id: tx.id,
                 isAutoWork: false,
@@ -78,7 +87,7 @@ export default function FinanceScreen({ onNavigate }) {
             });
         });
 
-        (storeState.workSessions || []).forEach((wk) => {
+        (storeState.workSessions || []).filter((wk) => inCycle(wk.fecha || wk.hora_inicio)).forEach((wk) => {
             const completed = hasWorkSessionEnded(wk);
             const hrs = (wk.horas_ordinarias !== undefined || wk.horas_extra !== undefined)
                 ? ((Number(wk.horas_ordinarias) || 0) + (Number(wk.horas_extra) || 0)).toFixed(1)
@@ -92,6 +101,7 @@ export default function FinanceScreen({ onNavigate }) {
                 date: new Date(wk.hora_inicio || wk.fecha),
                 type: completed ? 'ingreso' : 'pendiente',
                 category: completed ? 'Jornada de trabajo' : 'Jornada pendiente',
+                payStatus: completed ? getWorkPayStatus(profile, String(wk.fecha || wk.hora_inicio).slice(0, 10)) : null,
                 amount: completed ? Number(wk.ingreso_generado || 0) : 0,
                 expectedAmount: Number(wk.ingreso_generado || 0),
                 description: completed
@@ -108,6 +118,7 @@ export default function FinanceScreen({ onNavigate }) {
                 date: new Date(`${day.fecha}T12:00:00`),
                 type: 'ingreso',
                 category: 'Jornada programada',
+                payStatus: getWorkPayStatus(profile, day.fecha),
                 amount: day.ingreso,
                 description: `${day.horas.toFixed(1)}h según tu horario habitual`,
             });
@@ -119,6 +130,18 @@ export default function FinanceScreen({ onNavigate }) {
         if (filterTab === 'income') return list.filter((i) => i.type === 'ingreso');
         return list;
     }, [storeState, filterTab, monthMetrics]);
+
+    const handleSettle = async () => {
+        try {
+            setSaving(true);
+            const amount = await settleGeneratedWork();
+            Alert.alert('Nómina cobrada', amount > 0 ? `${amount.toLocaleString('es-ES')} € pasan de "Generado" a "Cobrado".` : 'No hay importe generado pendiente.');
+        } catch (err) {
+            Alert.alert('No se pudo liquidar', err.message);
+        } finally {
+            setSaving(false);
+        }
+    };
 
     const handleSaveTx = async () => {
         const amount = parseFloat(txAmount);
@@ -192,7 +215,7 @@ export default function FinanceScreen({ onNavigate }) {
                     {/* Tarjeta Balance */}
                     <View style={styles.balanceCard}>
                         <View style={styles.balanceTop}>
-                            <Text style={styles.balanceLabel}>Balance neto este mes</Text>
+                            <Text style={styles.balanceLabel}>Balance neto · {monthMetrics.label}</Text>
                             <Text
                                 style={[
                                     styles.savingsBadge,
@@ -237,6 +260,18 @@ export default function FinanceScreen({ onNavigate }) {
                             </View>
                         </View>
                     </View>
+
+                    {storeState.profile?.cobro_jornada === 'nomina' && economy.generatedIncome > 0 && (
+                        <View style={styles.generatedCard}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.generatedLabel}>Generado · pendiente de nómina</Text>
+                                <Text style={styles.generatedValue}>{economy.generatedIncome.toLocaleString('es-ES')} €</Text>
+                            </View>
+                            <TouchableOpacity style={styles.generatedBtn} onPress={handleSettle} disabled={saving}>
+                                <Text style={styles.generatedBtnText}>Marcar cobrado</Text>
+                            </TouchableOpacity>
+                        </View>
+                    )}
 
                     {(Number(storeState.profile?.saldo_disponible) > 0 ||
                         Number(storeState.profile?.ingresos_fijos) > 0 ||
@@ -312,7 +347,14 @@ export default function FinanceScreen({ onNavigate }) {
                             return (
                                 <View key={item.id} style={styles.txCard}>
                                     <View style={{ flex: 1, marginRight: 10 }}>
-                                        <Text style={styles.txCategory}>{item.category}</Text>
+                                        <Text style={styles.txCategory}>
+                                            {item.category}
+                                            {item.payStatus ? (
+                                                <Text style={{ color: item.payStatus === 'Generado' ? '#F59E0B' : '#34D399', fontSize: 11 }}>
+                                                    {'  '}● {item.payStatus}
+                                                </Text>
+                                            ) : null}
+                                        </Text>
                                         <Text style={styles.txDesc} numberOfLines={1}>
                                             {item.description}
                                         </Text>
@@ -322,7 +364,7 @@ export default function FinanceScreen({ onNavigate }) {
                                         <Text
                                             style={[
                                                 styles.txAmount,
-                                                { color: isInc ? '#34D399' : isPending ? '#F59E0B' : '#FB7185' },
+                                                { color: item.payStatus === 'Generado' ? '#F59E0B' : isInc ? '#34D399' : isPending ? '#F59E0B' : '#FB7185' },
                                             ]}
                                         >
                                             {isPending
@@ -462,8 +504,8 @@ export default function FinanceScreen({ onNavigate }) {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#000000' },
-    loadingWrap: { flex: 1, backgroundColor: '#000000', justifyContent: 'center', alignItems: 'center' },
+    container: { flex: 1, backgroundColor: THEME.finance.bg },
+    loadingWrap: { flex: 1, backgroundColor: THEME.finance.bg, justifyContent: 'center', alignItems: 'center' },
     scrollContent: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 40 },
     innerWrap: { width: '100%', maxWidth: 520, alignSelf: 'center' },
     topNav: {
@@ -475,26 +517,31 @@ const styles = StyleSheet.create({
     backBtn: { paddingVertical: 6, paddingRight: 12 },
     backBtnText: { color: '#A1A1AA', fontSize: 14, fontWeight: '600' },
     newBtn: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.finance.card,
         paddingHorizontal: 12,
         paddingVertical: 7,
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.finance.border,
     },
     newBtnText: { color: '#34D399', fontSize: 12, fontWeight: '600' },
-    title: { color: '#FAFAFA', fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
+    title: { color: THEME.finance.accent, fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
     subtitle: { color: '#A1A1AA', fontSize: 13, marginTop: 4, marginBottom: 18, lineHeight: 18 },
     balanceCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.finance.card,
         borderRadius: 20,
         padding: 18,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.finance.border,
         marginBottom: 18,
     },
     balanceTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     balanceLabel: { color: '#A1A1AA', fontSize: 13 },
+    generatedCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(245,158,11,0.12)', borderColor: 'rgba(245,158,11,0.4)', borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 14 },
+    generatedLabel: { color: '#FBBF24', fontSize: 12, fontWeight: '600' },
+    generatedValue: { color: '#FAFAFA', fontSize: 20, fontWeight: '800', marginTop: 2 },
+    generatedBtn: { backgroundColor: '#F59E0B', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12 },
+    generatedBtnText: { color: '#1C1203', fontWeight: '700', fontSize: 12 },
     savingsBadge: { fontSize: 12, fontWeight: '700' },
     balanceValue: { fontSize: 32, fontWeight: '700', marginTop: 4 },
     divider: { height: 1, backgroundColor: '#232329', marginVertical: 14 },
@@ -505,11 +552,11 @@ const styles = StyleSheet.create({
     splitValue: { fontSize: 16, fontWeight: '700' },
     splitSub: { color: '#71717A', fontSize: 11, marginTop: 2 },
     baseProfileCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.finance.card,
         borderRadius: 16,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.finance.border,
         marginBottom: 14,
     },
     baseProfileTitle: { color: '#A1A1AA', fontSize: 11.5, fontWeight: '700', marginBottom: 10 },
@@ -522,9 +569,9 @@ const styles = StyleSheet.create({
         paddingVertical: 7,
         paddingHorizontal: 14,
         borderRadius: 20,
-        backgroundColor: '#111114',
+        backgroundColor: THEME.finance.card,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.finance.border,
     },
     filterBtnActive: { backgroundColor: '#FAFAFA', borderColor: '#FAFAFA' },
     filterText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
@@ -533,11 +580,11 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.finance.card,
         borderRadius: 16,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.finance.border,
         marginBottom: 10,
     },
     txCategory: { color: '#FAFAFA', fontSize: 14, fontWeight: '600' },
@@ -548,12 +595,12 @@ const styles = StyleSheet.create({
     deleteBtn: { padding: 4 },
     deleteText: { color: '#52525B', fontSize: 13, fontWeight: '700' },
     emptyCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.finance.card,
         borderRadius: 16,
         padding: 20,
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.finance.border,
     },
     emptyText: { color: '#71717A', fontSize: 13 },
     modalOverlay: {
@@ -564,7 +611,7 @@ const styles = StyleSheet.create({
         padding: 20,
     },
     modalCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.finance.card,
         borderRadius: 20,
         padding: 20,
         width: '100%',

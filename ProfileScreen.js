@@ -12,6 +12,7 @@ import {
 import { getStoreState, updateProfileAndGoals, logoutUser, getAuthSession } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
 import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
+import { THEME } from './theme';
 
 export default function ProfileScreen({ onNavigate }) {
     const [loading, setLoading] = useState(true);
@@ -38,6 +39,9 @@ export default function ProfileScreen({ onNavigate }) {
     const [ingresosFijos, setIngresosFijos] = useState('0');
     const [gastosFijos, setGastosFijos] = useState('0');
     const [saldoDisponible, setSaldoDisponible] = useState('0');
+    const [cobroJornada, setCobroJornada] = useState('nomina');
+    const [cicloBalance, setCicloBalance] = useState('mes');
+    const [diaNomina, setDiaNomina] = useState('25');
     const [precioHora, setPrecioHora] = useState('0');
     const [horarioInicio, setHorarioInicio] = useState('');
     const [horarioFin, setHorarioFin] = useState('');
@@ -82,6 +86,9 @@ export default function ProfileScreen({ onNavigate }) {
             setIngresosFijos(String(p.ingresos_fijos ?? '0'));
             setGastosFijos(String(p.gastos_fijos ?? '0'));
             setSaldoDisponible(String(p.saldo_disponible ?? '0'));
+            setCobroJornada(p.cobro_jornada === 'inmediato' ? 'inmediato' : 'nomina');
+            setCicloBalance(p.ciclo_balance === 'nomina' ? 'nomina' : 'mes');
+            setDiaNomina(String(p.dia_nomina ?? '25'));
             setPrecioHora(String(p.precio_hora ?? '0'));
             setHorarioInicio(p.horario_laboral_inicio || '');
             setHorarioFin(p.horario_laboral_fin || '');
@@ -131,6 +138,9 @@ export default function ProfileScreen({ onNavigate }) {
                 ingresos_fijos: parseFloat(ingresosFijos) || 0,
                 gastos_fijos: parseFloat(gastosFijos) || 0,
                 saldo_disponible: parseFloat(saldoDisponible) || 0,
+                cobro_jornada: cobroJornada,
+                ciclo_balance: cicloBalance,
+                dia_nomina: Math.min(28, Math.max(1, parseInt(diaNomina, 10) || 25)),
                 precio_hora: parseFloat(precioHora) || 0,
                 horario_laboral_inicio: Object.values(weeklySchedule).flat()[0]?.inicio || horarioInicio.trim(),
                 horario_laboral_fin: Object.values(weeklySchedule).flat()[0]?.fin || horarioFin.trim(),
@@ -325,6 +335,28 @@ export default function ProfileScreen({ onNavigate }) {
                                 />
                             </View>
                         </View>
+                        <Text style={styles.label}>Cobro de jornadas</Text>
+                        <View style={styles.row2}>
+                            {[['inmediato', 'Al día'], ['nomina', 'Acumulado en nómina']].map(([id, label]) => (
+                                <TouchableOpacity key={id} style={[styles.input, { flex: 1, alignItems: 'center', borderColor: cobroJornada === id ? '#34D399' : undefined }]} onPress={() => setCobroJornada(id)}>
+                                    <Text style={{ color: cobroJornada === id ? '#34D399' : '#A1A1AA', fontWeight: '600' }}>{label}</Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+                        <Text style={styles.label}>Ciclo del balance neto</Text>
+                        <View style={styles.row2}>
+                            {[['mes', 'Mes natural'], ['nomina', 'Ciclo de nómina']].map(([id, label]) => (
+                                <TouchableOpacity key={id} style={[styles.input, { flex: 1, alignItems: 'center', borderColor: cicloBalance === id ? '#34D399' : undefined }]} onPress={() => setCicloBalance(id)}>
+                                    <Text style={{ color: cicloBalance === id ? '#34D399' : '#A1A1AA', fontWeight: '600' }}>{label}</Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+                        {cicloBalance === 'nomina' && (
+                            <View style={styles.inputGroup}>
+                                <Text style={styles.label}>Día de cobro de la nómina (1-28)</Text>
+                                <TextInput style={styles.input} keyboardType="numeric" value={diaNomina} onChangeText={setDiaNomina} placeholder="25" placeholderTextColor="#52525B" />
+                            </View>
+                        )}
                         <Text style={styles.label}>Horario laboral semanal</Text>
                         <WeeklyScheduleEditor value={weeklySchedule} onChange={(value) => { setWeeklySchedule(value); setHorarioConfirmado(false); }} inputStyle={styles.input} />
                         <TouchableOpacity style={styles.confirmScheduleBtn} disabled={!isWeeklyScheduleValid(weeklySchedule)} onPress={() => setHorarioConfirmado((value) => !value)}>
@@ -545,11 +577,11 @@ export default function ProfileScreen({ onNavigate }) {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: THEME.profile.bg,
     },
     loadingWrap: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: THEME.profile.bg,
         justifyContent: 'center',
         alignItems: 'center',
     },
@@ -577,7 +609,7 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
     title: {
-        color: '#FAFAFA',
+        color: THEME.profile.accent,
         fontSize: 26,
         fontWeight: '700',
         letterSpacing: -0.5,
@@ -590,11 +622,11 @@ const styles = StyleSheet.create({
         marginBottom: 20,
     },
     card: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.profile.card,
         borderRadius: 20,
         padding: 18,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.profile.border,
         marginBottom: 16,
     },
     cardTitle: {
@@ -693,11 +725,11 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     cloudCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.profile.card,
         borderRadius: 20,
         padding: 18,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.profile.border,
     },
     cloudHeader: {
         marginBottom: 12,

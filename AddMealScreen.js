@@ -22,6 +22,7 @@ import {
     deleteCustomFood,
 } from './dataStore';
 import { confirmDestructiveAction } from './confirmAction';
+import { THEME, mealStyle } from './theme';
 
 const FOOD_CATEGORIES = ['Proteína', 'Carbohidrato', 'Grasa', 'Lácteo', 'Fruta', 'Otro'];
 
@@ -75,12 +76,15 @@ function getNutritionValuesFromText(text) {
     };
 }
 
+const MEAL_TYPES = ['Desayuno', 'Aperitivo de mañana', 'Almuerzo', 'Merienda', 'Cena', 'Otros/Snack'];
+
 export default function AddMealScreen({ onNavigate }) {
     const [loading, setLoading] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [alimentos, setAlimentos] = useState([]);
     const [alimentoSeleccionado, setAlimentoSeleccionado] = useState(null);
     const [gramos, setGramos] = useState('');
+    const [tipoComida, setTipoComida] = useState('');
     const [todayIngestas, setTodayIngestas] = useState([]);
     const [customFoods, setCustomFoods] = useState([]);
 
@@ -243,6 +247,10 @@ export default function AddMealScreen({ onNavigate }) {
             Alert.alert('Faltan datos', 'Selecciona un alimento e introduce una cantidad válida.');
             return;
         }
+        if (!tipoComida) {
+            Alert.alert('Elige la toma', 'Indica si es desayuno, almuerzo, cena, etc.');
+            return;
+        }
 
         try {
             setLoading(true);
@@ -258,6 +266,7 @@ export default function AddMealScreen({ onNavigate }) {
             await addMealRecord({
                 fecha: todayStr,
                 hora: horaActual,
+                tipo_comida: tipoComida,
                 nombre_personalizado: alimentoSeleccionado.nombre,
                 alimentos: [
                     {
@@ -281,6 +290,7 @@ export default function AddMealScreen({ onNavigate }) {
             setAlimentoSeleccionado(null);
             setSearchQuery('');
             setGramos('');
+            setTipoComida('');
         } catch (error) {
             Alert.alert('Error al guardar', error.message);
         } finally {
@@ -441,6 +451,23 @@ export default function AddMealScreen({ onNavigate }) {
                                 ))}
                             </View>
 
+                            <Text style={styles.label}>Toma *</Text>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+                                {MEAL_TYPES.map((t) => {
+                                    const ms = mealStyle(t);
+                                    const sel = tipoComida === t;
+                                    return (
+                                        <TouchableOpacity
+                                            key={t}
+                                            style={{ backgroundColor: ms.pastel, opacity: sel || !tipoComida ? 1 : 0.55, borderWidth: 2, borderColor: sel ? ms.accent : 'transparent', borderRadius: 20, paddingVertical: 7, paddingHorizontal: 12 }}
+                                            onPress={() => setTipoComida(t)}
+                                        >
+                                            <Text style={{ color: ms.text, fontWeight: '700', fontSize: 13 }}>{ms.icon} {t}</Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </View>
+
                             <View style={styles.macrosBox}>
                                 <View style={styles.macroItem}>
                                     <Text style={styles.macroLabel}>Calorías</Text>
@@ -481,12 +508,27 @@ export default function AddMealScreen({ onNavigate }) {
                             <Text style={styles.emptyText}>No has registrado comidas hoy todavía.</Text>
                         </View>
                     ) : (
-                        todayIngestas.map((item) => {
+                        [...MEAL_TYPES, ...todayIngestas.map((i) => i.tipo_comida).filter((t) => t && !MEAL_TYPES.includes(t))]
+                            .filter((t, idx, arr) => arr.indexOf(t) === idx)
+                            .flatMap((tipo) => {
+                                const group = todayIngestas.filter((i) => (i.tipo_comida || i.alimentos?.[0]?.toma || 'Otros/Snack') === tipo);
+                                return group.length ? [{ header: tipo }, ...group] : [];
+                            })
+                            .map((item) => {
+                            if (item.header) {
+                                const ms = mealStyle(item.header);
+                                return (
+                                    <View key={`h-${item.header}`} style={{ alignSelf: 'flex-start', backgroundColor: ms.pastel, borderRadius: 12, paddingVertical: 5, paddingHorizontal: 12, marginTop: 12, marginBottom: 8 }}>
+                                        <Text style={{ color: ms.text, fontWeight: '800', fontSize: 13 }}>{ms.icon} {item.header}</Text>
+                                    </View>
+                                );
+                            }
+                            const ms = mealStyle(item.tipo_comida || item.alimentos?.[0]?.toma);
                             const foods = Array.isArray(item.alimentos) ? item.alimentos : [];
                             const totalKcal = foods.reduce((a, f) => a + Number(f.kcal || f.kcal_totales || 0), 0);
                             const totalProt = foods.reduce((a, f) => a + Number(f.proteina || 0), 0);
                             return (
-                                <View key={item.id} style={styles.mealCard}>
+                                <View key={item.id} style={[styles.mealCard, { borderLeftWidth: 5, borderLeftColor: ms.accent }]}>
                                     <View style={{ flex: 1, marginRight: 10 }}>
                                         <Text style={styles.mealName}>
                                             {item.nombre_personalizado || 'Comida'} · {String(item.hora || '').slice(0, 5)}
@@ -631,7 +673,7 @@ export default function AddMealScreen({ onNavigate }) {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#000000' },
+    container: { flex: 1, backgroundColor: THEME.meal.bg },
     scrollContent: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 40 },
     innerWrap: { width: '100%', maxWidth: 520, alignSelf: 'center' },
     topNav: {
@@ -643,22 +685,22 @@ const styles = StyleSheet.create({
     backBtn: { alignSelf: 'flex-start', paddingVertical: 6, paddingRight: 12 },
     backBtnText: { color: '#A1A1AA', fontSize: 14, fontWeight: '600' },
     createFoodTopBtn: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.meal.card,
         paddingHorizontal: 12,
         paddingVertical: 7,
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.meal.border,
     },
     createFoodTopText: { color: '#F59E0B', fontSize: 12, fontWeight: '600' },
-    title: { color: '#FAFAFA', fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
+    title: { color: THEME.meal.accent, fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
     subtitle: { color: '#A1A1AA', fontSize: 13, marginTop: 4, marginBottom: 18, lineHeight: 18 },
     card: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.meal.card,
         borderRadius: 20,
         padding: 18,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.meal.border,
         marginBottom: 22,
     },
     label: { color: '#A1A1AA', fontSize: 12, fontWeight: '600', marginBottom: 8 },
@@ -696,7 +738,7 @@ const styles = StyleSheet.create({
         borderRadius: 14,
         padding: 12,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.meal.border,
     },
     presetWrap: { width: '48%', flexDirection: 'row', alignItems: 'stretch', gap: 5 },
     presetSelectCard: { flex: 1, width: undefined },
@@ -761,11 +803,11 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.meal.card,
         borderRadius: 16,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.meal.border,
         marginBottom: 10,
     },
     mealName: { color: '#FAFAFA', fontSize: 14, fontWeight: '600' },
@@ -775,12 +817,12 @@ const styles = StyleSheet.create({
     mealProt: { color: '#A1A1AA', fontSize: 11 },
     deleteText: { color: '#52525B', fontSize: 13, fontWeight: '700', marginTop: 2 },
     emptyCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.meal.card,
         borderRadius: 16,
         padding: 20,
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.meal.border,
     },
     emptyText: { color: '#71717A', fontSize: 13 },
     notFoundCreateBtn: {
@@ -801,7 +843,7 @@ const styles = StyleSheet.create({
         padding: 20,
     },
     modalCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.meal.card,
         borderRadius: 20,
         padding: 20,
         width: '100%',

@@ -9,6 +9,9 @@ import {
     ActivityIndicator,
 } from 'react-native';
 import ProgressRing from './ProgressRing';
+import { fetchWeather } from './weather';
+import { generateSmartAdvice } from './advice';
+import { THEME } from './theme';
 import {
     getStoreState,
     subscribeStore,
@@ -27,6 +30,14 @@ export default function DashboardScreen({ onNavigate }) {
     const [storeState, setStoreState] = useState(null);
     const [refreshing, setRefreshing] = useState(false);
     const [period, setPeriod] = useState('diario');
+    const [weather, setWeather] = useState(null);
+
+    const weatherPlace = storeState?.profile?.ciudad || storeState?.profile?.provincia;
+    useEffect(() => {
+        let alive = true;
+        fetchWeather(weatherPlace).then((w) => alive && setWeather(w));
+        return () => { alive = false; };
+    }, [weatherPlace]);
 
     useEffect(() => {
         let mounted = true;
@@ -84,6 +95,33 @@ export default function DashboardScreen({ onNavigate }) {
         [storeState]
     );
 
+    const smartAdvice = useMemo(() => generateSmartAdvice(storeState), [storeState]);
+
+    // Tendencias frente al objetivo esperado a fecha de hoy
+    const trends = useMemo(() => {
+        const p = storeState?.profile || {};
+        const list = [];
+        const w = Number(p.peso_actual) || 0;
+        const wPrev = Number(p.peso_anterior) || 0;
+        const wGoal = Number(p.peso_objetivo) || 0;
+        if (w > 0) {
+            let good = null;
+            if (wPrev > 0 && wGoal > 0 && w !== wPrev) good = Math.abs(w - wGoal) < Math.abs(wPrev - wGoal);
+            list.push({ id: 'peso', label: `${w} kg`, arrow: w > wPrev && wPrev > 0 ? '📈' : w < wPrev ? '📉' : '', good });
+        }
+        const goal = Number(p.objetivo_ahorro_mensual) || 0;
+        if (goal > 0) {
+            const cycle = computePeriodMetrics(storeState, 'balance');
+            const start = new Date(`${cycle.startStr}T00:00:00`);
+            const total = Math.round((new Date(`${cycle.endStr}T00:00:00`) - start) / 86400000) + 1;
+            const elapsed = Math.min(total, Math.floor((new Date() - start) / 86400000) + 1);
+            const expected = Math.round(goal * elapsed / total);
+            const good = cycle.economy.netBalance >= expected;
+            list.push({ id: 'ahorro', label: `${cycle.economy.netBalance}/${expected} €`, arrow: good ? '📈' : '📉', good });
+        }
+        return list;
+    }, [storeState]);
+
     // 6 Módulos en estructura de 2 cuadrados por fila
     const modules = useMemo(() => {
         if (!todayMetrics || !periodMetrics) return [];
@@ -92,14 +130,14 @@ export default function DashboardScreen({ onNavigate }) {
             ? `${todayMetrics.health.caloriesIn} / ${targetKcal} kcal`
             : `${todayMetrics.health.caloriesIn} kcal hoy`;
 
-        const monthMetrics = computePeriodMetrics(storeState, 'mensual');
+        const monthMetrics = computePeriodMetrics(storeState, 'balance');
 
         return [
             {
                 id: 'workout',
                 title: 'Entrenamiento',
                 icon: '🏋️‍♂️',
-                tint: 'rgba(251, 113, 133, 0.14)',
+                color: '#E11D48',
                 subtitle: todayMetrics.training.sessionsCount > 0
                     ? (todayMetrics.training.caloriesBurned == null ? `${todayMetrics.training.sessionsCount} sesión(es) · calorías sin medir` : `${todayMetrics.training.caloriesBurned} kcal hoy`)
                     : 'Registrar sesión',
@@ -108,35 +146,35 @@ export default function DashboardScreen({ onNavigate }) {
                 id: 'meal',
                 title: 'Dieta',
                 icon: '🥩',
-                tint: 'rgba(245, 158, 11, 0.14)',
+                color: '#EA580C',
                 subtitle: kcalSubtitle,
             },
             {
                 id: 'work',
                 title: 'Jornada',
                 icon: '⏱️',
-                tint: 'rgba(56, 189, 248, 0.14)',
+                color: '#0284C7',
                 subtitle: `${todayMetrics.work.hours} h trabajadas hoy`,
             },
             {
                 id: 'finance',
                 title: 'Economía',
                 icon: '💳',
-                tint: 'rgba(52, 211, 153, 0.14)',
-                subtitle: `${monthMetrics.economy.netBalance >= 0 ? '+' : ''}${monthMetrics.economy.netBalance} € este mes`,
+                color: '#059669',
+                subtitle: `${monthMetrics.economy.netBalance >= 0 ? '+' : ''}${monthMetrics.economy.netBalance} € este periodo`,
             },
             {
                 id: 'calendar',
                 title: 'Agenda',
                 icon: '📅',
-                tint: 'rgba(167, 139, 250, 0.14)',
+                color: '#7C3AED',
                 subtitle: 'Tu día en orden',
             },
             {
                 id: 'profile',
                 title: 'Configuración',
                 icon: '⚙️',
-                tint: 'rgba(161, 161, 170, 0.14)',
+                color: '#52525B',
                 subtitle: 'Objetivos y perfil',
             },
         ];
@@ -169,6 +207,20 @@ export default function DashboardScreen({ onNavigate }) {
                         <View>
                             <Text style={styles.dateText}>{todayLabel}</Text>
                             <Text style={styles.greetingText}>{greeting}</Text>
+                            <View style={styles.contextBar}>
+                                {Number(storeState?.profile?.altura_cm) > 0 && (
+                                    <Text style={styles.contextChip}>📏 {storeState.profile.altura_cm} cm</Text>
+                                )}
+                                {weather && <Text style={styles.contextChip}>{weather.icon} {weather.temp}°C · {weather.city}</Text>}
+                                {trends.map((t) => (
+                                    <Text
+                                        key={t.id}
+                                        style={[styles.contextChip, t.good === true && { color: '#34D399' }, t.good === false && { color: '#FB7185' }]}
+                                    >
+                                        {t.id === 'peso' ? '⚖️' : '💰'} {t.label} {t.arrow}
+                                    </Text>
+                                ))}
+                            </View>
                         </View>
                     </View>
 
@@ -248,13 +300,11 @@ export default function DashboardScreen({ onNavigate }) {
                             {modules.map((mod) => (
                                 <TouchableOpacity
                                     key={mod.id}
-                                    style={styles.moduleSquare}
-                                    activeOpacity={0.75}
+                                    style={[styles.moduleSquare, { backgroundColor: mod.color }]}
+                                    activeOpacity={0.8}
                                     onPress={() => onNavigate && onNavigate(mod.id)}
                                 >
-                                    <View style={[styles.moduleIconCircle, { backgroundColor: mod.tint }]}>
-                                        <Text style={styles.moduleIcon}>{mod.icon}</Text>
-                                    </View>
+                                    <Text style={styles.moduleWatermark}>{mod.icon}</Text>
                                     <View>
                                         <Text style={styles.moduleTitle}>{mod.title}</Text>
                                         <Text style={styles.moduleSubtitle} numberOfLines={1}>
@@ -326,23 +376,22 @@ export default function DashboardScreen({ onNavigate }) {
                     <View style={styles.section}>
                         <Text style={styles.sectionTitle}>Consejos y seguimiento</Text>
                         <View style={styles.adviceList}>
-                            {advice.map((item) => (
-                                <View
-                                    key={item.id}
-                                    style={[
-                                        styles.adviceCard,
-                                        item.type === 'completed' && styles.adviceCardCompleted,
-                                    ]}
-                                >
+                            {smartAdvice.map((item) => (
+                                <View key={item.id} style={[styles.adviceCard, { borderLeftColor: item.color, borderLeftWidth: 4 }]}>
                                     <View style={styles.adviceHeader}>
+                                        <Text style={[styles.adviceBadge, { color: item.color, marginLeft: 0, marginRight: 8 }]}>{item.icon} {item.label}</Text>
                                         <Text style={styles.adviceTitle}>{item.title}</Text>
-                                        {item.type === 'completed' && (
-                                            <Text style={styles.adviceBadge}>Logrado</Text>
-                                        )}
                                     </View>
+                                    <Text style={[styles.adviceMetric, { color: item.color }]}>{item.metric}</Text>
                                     <Text style={styles.adviceMessage}>{item.message}</Text>
+                                    {item.action && (
+                                        <TouchableOpacity style={[styles.adviceAction, { backgroundColor: item.color }]} onPress={() => onNavigate && onNavigate(item.action.screen)}>
+                                            <Text style={styles.adviceActionText}>{item.action.label} →</Text>
+                                        </TouchableOpacity>
+                                    )}
                                 </View>
                             ))}
+                            {smartAdvice.length === 0 && <Text style={styles.adviceMessage}>Registra comidas, entrenos o movimientos y te daré consejos personalizados.</Text>}
                         </View>
                     </View>
                 </View>
@@ -354,11 +403,11 @@ export default function DashboardScreen({ onNavigate }) {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: THEME.dashboard.bg,
     },
     loadingWrap: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: THEME.dashboard.bg,
         justifyContent: 'center',
         alignItems: 'center',
     },
@@ -445,11 +494,11 @@ const styles = StyleSheet.create({
     },
     ringCard: {
         width: '48%',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.dashboard.card,
         borderRadius: 20,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.dashboard.border,
         alignItems: 'center',
     },
     ringInfo: {
@@ -479,11 +528,11 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
     emptyGoalsBanner: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.dashboard.card,
         borderRadius: 18,
         padding: 16,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.dashboard.border,
         marginBottom: 24,
     },
     emptyGoalsTitle: {
@@ -506,13 +555,29 @@ const styles = StyleSheet.create({
     },
     moduleSquare: {
         width: '48%',
-        minHeight: 126,
-        backgroundColor: '#111114',
-        borderRadius: 20,
+        minHeight: 132,
+        borderRadius: 22,
         padding: 16,
-        borderWidth: 1,
-        borderColor: '#232329',
-        justifyContent: 'space-between',
+        overflow: 'hidden',
+        justifyContent: 'flex-end',
+    },
+    moduleWatermark: {
+        position: 'absolute',
+        top: -6,
+        right: -4,
+        fontSize: 64,
+        opacity: 0.9,
+    },
+    contextBar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+    contextChip: {
+        color: '#D4D4D8',
+        fontSize: 12,
+        fontWeight: '600',
+        backgroundColor: '#18181B',
+        borderRadius: 10,
+        paddingHorizontal: 9,
+        paddingVertical: 4,
+        overflow: 'hidden',
     },
     moduleIconCircle: {
         width: 42,
@@ -526,12 +591,12 @@ const styles = StyleSheet.create({
         fontSize: 20,
     },
     moduleTitle: {
-        color: '#FAFAFA',
-        fontSize: 15,
-        fontWeight: '700',
+        color: '#FFFFFF',
+        fontSize: 18,
+        fontWeight: '800',
     },
     moduleSubtitle: {
-        color: '#A1A1AA',
+        color: 'rgba(255,255,255,0.88)',
         fontSize: 12,
         marginTop: 3,
     },
@@ -539,11 +604,11 @@ const styles = StyleSheet.create({
     // Selector temporal y resumen rápido
     periodBar: {
         flexDirection: 'row',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.dashboard.card,
         borderRadius: 12,
         padding: 4,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.dashboard.border,
         marginBottom: 10,
     },
     periodBtn: {
@@ -566,12 +631,12 @@ const styles = StyleSheet.create({
     },
     quickSummaryCard: {
         flexDirection: 'row',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.dashboard.card,
         borderRadius: 18,
         paddingVertical: 14,
         paddingHorizontal: 12,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.dashboard.border,
     },
     quickSummaryItem: {
         flex: 1,
@@ -596,11 +661,11 @@ const styles = StyleSheet.create({
         gap: 10,
     },
     adviceCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.dashboard.card,
         borderRadius: 16,
         padding: 15,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.dashboard.border,
     },
     adviceCardCompleted: {
         backgroundColor: 'rgba(52, 211, 153, 0.06)',
@@ -624,6 +689,9 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         marginLeft: 8,
     },
+    adviceMetric: { fontSize: 15, fontWeight: '800', marginBottom: 4 },
+    adviceAction: { alignSelf: 'flex-start', borderRadius: 10, paddingVertical: 7, paddingHorizontal: 12, marginTop: 10 },
+    adviceActionText: { color: '#0B0B0F', fontWeight: '700', fontSize: 12 },
     adviceMessage: {
         color: '#A1A1AA',
         fontSize: 13,

@@ -21,6 +21,7 @@ import {
     deleteWorkoutRoutine,
 } from './dataStore';
 import { confirmDestructiveAction } from './confirmAction';
+import { THEME } from './theme';
 
 const DEFAULT_EXERCISES = [
     { id: 'ex-1', nombre: 'Press de banca plano', grupo_muscular: 'Pecho', descanso_segundos: 120 },
@@ -785,7 +786,7 @@ export default function WorkoutScreen({ onNavigate }) {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#000000' },
+    container: { flex: 1, backgroundColor: THEME.workout.bg },
     scrollContent: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 40 },
     innerWrap: { width: '100%', maxWidth: 520, alignSelf: 'center' },
     topNav: {
@@ -797,23 +798,23 @@ const styles = StyleSheet.create({
     backBtn: { paddingVertical: 6, paddingRight: 12 },
     backBtnText: { color: '#A1A1AA', fontSize: 14, fontWeight: '600' },
     addExBtn: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.workout.card,
         paddingHorizontal: 12,
         paddingVertical: 7,
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.workout.border,
     },
     addExBtnText: { color: '#FB7185', fontSize: 12, fontWeight: '600' },
-    title: { color: '#FAFAFA', fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
+    title: { color: THEME.workout.accent, fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
     subtitle: { color: '#A1A1AA', fontSize: 13, marginTop: 4, marginBottom: 18, lineHeight: 18 },
     kpiCard: {
         flexDirection: 'row',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.workout.card,
         borderRadius: 18,
         paddingVertical: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.workout.border,
         marginBottom: 16,
     },
     kpiItem: { flex: 1, alignItems: 'center' },
@@ -857,11 +858,11 @@ const styles = StyleSheet.create({
     },
     finishBtnText: { color: '#000000', fontSize: 15, fontWeight: '700' },
     exerciseCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.workout.card,
         borderRadius: 18,
         padding: 16,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.workout.border,
         marginBottom: 14,
     },
     exerciseHeader: {
@@ -888,7 +889,7 @@ const styles = StyleSheet.create({
     setNum: { width: 28, color: '#71717A', fontSize: 13, fontWeight: '700', textAlign: 'center' },
     setInputWrap: { flex: 1, paddingHorizontal: 4 },
     setInput: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.workout.card,
         color: '#FAFAFA',
         borderRadius: 8,
         textAlign: 'center',
@@ -903,7 +904,7 @@ const styles = StyleSheet.create({
         width: 34,
         height: 34,
         borderRadius: 8,
-        backgroundColor: '#111114',
+        backgroundColor: THEME.workout.card,
         justifyContent: 'center',
         alignItems: 'center',
         marginLeft: 6,
@@ -927,17 +928,17 @@ const styles = StyleSheet.create({
     sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 },
     sectionTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: '700', marginTop: 8, marginBottom: 4 },
     exerciseLabel: { color: '#FAFAFA', fontSize: 13, fontWeight: '600', marginTop: 12, marginBottom: 6 },
-    exerciseInput: { backgroundColor: '#111114', borderWidth: 1, borderColor: '#27272E', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11, color: '#FAFAFA', fontSize: 14, marginBottom: 8 },
+    exerciseInput: { backgroundColor: THEME.workout.card, borderWidth: 1, borderColor: '#27272E', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11, color: '#FAFAFA', fontSize: 14, marginBottom: 8 },
     sectionHint: { color: '#71717A', fontSize: 12, marginBottom: 12 },
     historyCard: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.workout.card,
         borderRadius: 16,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.workout.border,
         marginBottom: 10,
     },
     historyType: { color: '#FAFAFA', fontSize: 14, fontWeight: '600' },
@@ -947,12 +948,12 @@ const styles = StyleSheet.create({
     deleteOwnItemBtn: { minWidth: 28, height: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(251,113,133,0.12)', borderRadius: 8, marginLeft: 8 },
     deleteOwnItemText: { color: '#FB7185', fontSize: 21, fontWeight: '700', lineHeight: 24 },
     emptyCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.workout.card,
         borderRadius: 16,
         padding: 20,
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.workout.border,
     },
     emptyText: { color: '#71717A', fontSize: 13 },
     modalOverlay: {
@@ -963,7 +964,7 @@ const styles = StyleSheet.create({
         padding: 20,
     },
     modalCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.workout.card,
         borderRadius: 20,
         padding: 20,
         width: '100%',
@@ -1000,7 +1001,7 @@ const styles = StyleSheet.create({
         padding: 10,
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.workout.border,
     },
     detailStatLabel: { color: '#71717A', fontSize: 11 },
     detailStatVal: { color: '#FAFAFA', fontSize: 14, fontWeight: '700', marginTop: 2 },
@@ -1010,7 +1011,7 @@ const styles = StyleSheet.create({
         padding: 12,
         marginBottom: 10,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.workout.border,
     },
     detailExHeader: {
         flexDirection: 'row',

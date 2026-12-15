@@ -26,6 +26,7 @@ import {
 } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
 import { confirmDestructiveAction } from './confirmAction';
+import { THEME } from './theme';
 
 const WEEKDAYS = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
 const localDateString = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -683,8 +684,8 @@ export default function CalendarScreen({ onNavigate }) {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#000000' },
-    loadingWrap: { flex: 1, backgroundColor: '#000000', justifyContent: 'center', alignItems: 'center' },
+    container: { flex: 1, backgroundColor: THEME.calendar.bg },
+    loadingWrap: { flex: 1, backgroundColor: THEME.calendar.bg, justifyContent: 'center', alignItems: 'center' },
     scrollContent: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 40 },
     innerWrap: { width: '100%', maxWidth: 520, alignSelf: 'center' },
     topNav: {
@@ -697,26 +698,26 @@ const styles = StyleSheet.create({
     backBtnText: { color: '#A1A1AA', fontSize: 14, fontWeight: '600' },
     monthLabel: { color: '#A1A1AA', fontSize: 13, fontWeight: '600' },
     addApptBtn: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.calendar.card,
         paddingHorizontal: 12,
         paddingVertical: 7,
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.calendar.border,
     },
     addApptBtnText: { color: '#38BDF8', fontSize: 12, fontWeight: '600' },
-    title: { color: '#FAFAFA', fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
+    title: { color: THEME.calendar.accent, fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
     subtitle: { color: '#A1A1AA', fontSize: 13, marginTop: 4, marginBottom: 16, lineHeight: 18 },
     daysScroll: { gap: 8, paddingVertical: 4, marginBottom: 18 },
     dayPill: {
         width: 48,
         height: 68,
         borderRadius: 14,
-        backgroundColor: '#111114',
+        backgroundColor: THEME.calendar.card,
         justifyContent: 'center',
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.calendar.border,
     },
     dayPillActive: { backgroundColor: '#FAFAFA', borderColor: '#FAFAFA' },
     dayPillToday: { borderColor: '#52525B' },
@@ -726,11 +727,11 @@ const styles = StyleSheet.create({
     dotsRow: { flexDirection: 'row', gap: 3, marginTop: 4, height: 6 },
     miniDot: { width: 5, height: 5, borderRadius: 3 },
     summaryCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.calendar.card,
         borderRadius: 18,
         padding: 16,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.calendar.border,
         marginBottom: 22,
     },
     summaryTopRow: {
@@ -764,11 +765,11 @@ const styles = StyleSheet.create({
     sectionTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: '700', marginBottom: 12 },
     inlineAddText: { color: '#38BDF8', fontSize: 13, fontWeight: '600', marginBottom: 12 },
     apptCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.calendar.card,
         borderRadius: 16,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.calendar.border,
     },
     apptTop: {
         flexDirection: 'row',
@@ -808,11 +809,11 @@ const styles = StyleSheet.create({
     line: { flex: 1, width: 1.5, backgroundColor: '#232329', marginTop: 4 },
     eventCard: {
         flex: 1,
-        backgroundColor: '#111114',
+        backgroundColor: THEME.calendar.card,
         borderRadius: 16,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.calendar.border,
     },
     eventTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
     eventCatRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -829,12 +830,12 @@ const styles = StyleSheet.create({
     eventDetails: { color: '#A1A1AA', fontSize: 12, marginTop: 3 },
     eventBadge: { fontSize: 12, fontWeight: '700', marginTop: 6 },
     emptyCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.calendar.card,
         borderRadius: 16,
         padding: 20,
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.calendar.border,
     },
     emptyText: { color: '#71717A', fontSize: 13, textAlign: 'center' },
     modalOverlay: {
@@ -845,7 +846,7 @@ const styles = StyleSheet.create({
         padding: 20,
     },
     modalCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.calendar.card,
         borderRadius: 20,
         padding: 20,
         width: '100%',

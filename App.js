@@ -20,8 +20,11 @@ import CalendarScreen from './CalendarScreen';
 import ProfileScreen from './ProfileScreen';
 import AuthOnboardingScreen from './AuthOnboardingScreen';
 import CelebrationOverlay from './CelebrationOverlay';
+import ProgressToast from './ProgressToast';
+import { themeFor } from './theme';
 import {
     subscribeGoalCelebration,
+    subscribeGoalProgress,
     getAuthSession,
     subscribeAuth,
     getStoreState,
@@ -42,6 +45,7 @@ export default function App() {
     const [onboardingStep, setOnboardingStep] = useState(1);
     const [currentScreen, setCurrentScreen] = useState('dashboard');
     const [celebration, setCelebration] = useState({ visible: false, goalTitle: '', message: '' });
+    const [progressToast, setProgressToast] = useState(null);
     const [databaseStartupError, setDatabaseStartupError] = useState('');
 
     const refreshAuthProfileState = async (session) => {
@@ -92,8 +96,11 @@ export default function App() {
             }
         });
 
+        const unsubProgress = subscribeGoalProgress((payload) => payload && setProgressToast({ ...payload, key: Date.now() }));
+
         return () => {
             mounted = false;
+            unsubProgress();
             unsubAuth();
             unsubCelebration();
         };
@@ -192,7 +199,7 @@ export default function App() {
             </View>
 
             {/* Barra de navegación inferior limpia y espaciosa */}
-            <View style={styles.navBarOuter}>
+            <View style={[styles.navBarOuter, { backgroundColor: themeFor(currentScreen).bg, borderTopColor: themeFor(currentScreen).border }]}>
                 <View style={styles.navBarInner}>
                     {BOTTOM_TABS.map((tab) => {
                         const active =
@@ -217,15 +224,19 @@ export default function App() {
                                     style={[
                                         styles.navLabel,
                                         active && styles.navLabelActive,
+                                        active && { color: themeFor(tab.id === 'dashboard' && isModuleScreen ? currentScreen : tab.id).accent },
                                     ]}
                                 >
                                     {tab.label}
                                 </Text>
+                                <View style={{ height: 3, width: 22, borderRadius: 2, marginTop: 3, backgroundColor: active ? themeFor(tab.id === 'dashboard' && isModuleScreen ? currentScreen : tab.id).accent : 'transparent' }} />
                             </TouchableOpacity>
                         );
                     })}
                 </View>
             </View>
+
+            <ProgressToast toast={progressToast} onHide={() => setProgressToast(null)} />
 
             <CelebrationOverlay
                 visible={celebration.visible}

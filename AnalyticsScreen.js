@@ -14,6 +14,7 @@ import {
     generateCategoryAnalysis,
 } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
+import { THEME } from './theme';
 
 const PERIODS = [
     { id: 'diario', label: 'Hoy' },
@@ -343,11 +344,11 @@ export default function AnalyticsScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: THEME.analytics.bg,
     },
     loadingWrap: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: THEME.analytics.bg,
         justifyContent: 'center',
         alignItems: 'center',
     },
@@ -378,11 +379,11 @@ const styles = StyleSheet.create({
     },
     periodBar: {
         flexDirection: 'row',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.analytics.card,
         borderRadius: 14,
         padding: 4,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.analytics.border,
         marginBottom: 18,
     },
     periodBtn: {
@@ -404,11 +405,11 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     customRangeCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.analytics.card,
         borderRadius: 16,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.analytics.border,
         marginTop: -7,
         marginBottom: 18,
     },
@@ -444,11 +445,11 @@ const styles = StyleSheet.create({
         fontSize: 13,
     },
     summaryCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.analytics.card,
         borderRadius: 20,
         padding: 18,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.analytics.border,
         marginBottom: 22,
     },
     cardTitle: {
@@ -475,7 +476,7 @@ const styles = StyleSheet.create({
         borderRadius: 14,
         padding: 12,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.analytics.border,
     },
     kpiLabel: {
         color: '#71717A',
@@ -508,9 +509,9 @@ const styles = StyleSheet.create({
         paddingVertical: 7,
         paddingHorizontal: 14,
         borderRadius: 20,
-        backgroundColor: '#111114',
+        backgroundColor: THEME.analytics.card,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.analytics.border,
     },
     filterPillActive: {
         backgroundColor: '#FAFAFA',
@@ -531,11 +532,11 @@ const styles = StyleSheet.create({
     recordCard: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.analytics.card,
         borderRadius: 16,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.analytics.border,
     },
     recordDot: {
         width: 8,
@@ -572,12 +573,12 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     emptyCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.analytics.card,
         borderRadius: 16,
         padding: 24,
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.analytics.border,
     },
     emptyText: {
         color: '#71717A',
@@ -591,11 +592,11 @@ const styles = StyleSheet.create({
         gap: 10,
     },
     coachingCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.analytics.card,
         borderRadius: 18,
         padding: 16,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.analytics.border,
     },
     coachingHeader: {
         flexDirection: 'row',

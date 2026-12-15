@@ -166,6 +166,10 @@ export const createDefaultProfile = () => ({
     gastos_fijos: 0,
     presupuesto_comida_semanal: 0,
     objetivo_horas_semanales: 0,
+    cobro_jornada: 'nomina', // 'inmediato' | 'nomina'
+    ciclo_balance: 'mes', // 'mes' | 'nomina'
+    dia_nomina: 25,
+    jornadas_liquidadas_hasta: '',
 
     // 3/4 Dieta y biometría
     comidas_al_dia: 0,
@@ -244,6 +248,23 @@ export function subscribeGoalCelebration(listener) {
     return () => celebrationListeners.delete(listener);
 }
 
+const progressListeners = new Set();
+
+export function subscribeGoalProgress(listener) {
+    progressListeners.add(listener);
+    return () => progressListeners.delete(listener);
+}
+
+export function triggerGoalProgress(payload) {
+    progressListeners.forEach((fn) => {
+        try {
+            fn(payload);
+        } catch (e) {
+            // ignorar error
+        }
+    });
+}
+
 export function triggerGoalCelebration(payload) {
     celebrationListeners.forEach((fn) => {
         try {
@@ -264,6 +285,22 @@ function checkGoalCompletionTransition(prevState, nextState) {
             const prev = before.find((b) => b.id === g.id);
             return !prev || !prev.completed;
         });
+
+        // Aviso "casi lo logras": cruza el 85 % sin haber completado el objetivo
+        const nearGoal = after.find((g) => {
+            if (g.completed || g.progress < 85) return false;
+            const prev = before.find((b) => b.id === g.id);
+            return !prev || prev.progress < 85;
+        });
+        if (nearGoal && !newlyCompleted) {
+            const left = Math.max(0, Number((nearGoal.target - nearGoal.current).toFixed(1)));
+            triggerGoalProgress({
+                goalId: nearGoal.id,
+                title: `${nearGoal.title}: ${nearGoal.progress}%`,
+                message: `Te faltan ${left} ${nearGoal.unit}. ¡Ya casi lo tienes, sigue así!`,
+                color: nearGoal.color,
+            });
+        }
 
         if (newlyCompleted) {
             const messages = {
@@ -565,12 +602,12 @@ export async function loginWithCredentials(emailInput, password) {
     const supaUser = data?.user;
     if (!supaUser) throw new Error('Supabase no devolvió la sesión del usuario.');
 
-    const metaProfile = supaUser?.user_metadata?.organizator_profile || {};
+    const metaProfile = cleanProfile(supaUser?.user_metadata?.organizator_profile);
     const existingStore = readLocalStorage(getUserStorageKey(email));
 
     const mergedProfile = {
         ...createDefaultProfile(),
-        ...(existingStore?.profile || {}),
+        ...cleanProfile(existingStore?.profile),
         ...metaProfile,
         correo: email,
         onboarding_completed: true,
@@ -634,8 +671,58 @@ export async function getStoreState(forceRemote = false) {
     return memoryState;
 }
 
-export async function syncFromSupabase() {
+// Quita las columnas de la fila `perfiles`. Si `datos_perfil` se quedara dentro
+// del perfil, cada guardado lo anidaría otra vez y crecería sin límite.
+function cleanProfile(profile) {
+    const { datos_perfil, id, updated_at, ...rest } = profile || {};
+    return rest;
+}
+
+let metadataMigration = null;
+
+// Los metadatos del usuario viajan dentro del token en cada petición: un perfil
+// grande ahí hace que Supabase responda 400 a todo. El registro los usa solo de
+// forma temporal; aquí se pasan a la tabla `perfiles` y se vacían.
+function migrateProfileFromMetadata() {
+    if (!metadataMigration) {
+        metadataMigration = runMetadataMigration().finally(() => {
+            metadataMigration = null;
+        });
+    }
+    return metadataMigration;
+}
+
+async function runMetadataMigration() {
     const { data: { user } } = await supabase.auth.getUser();
+    const stored = user?.user_metadata?.organizator_profile;
+    if (!stored) return user;
+
+    const check = ({ error }) => {
+        if (error) throw new Error(`No se pudo reparar el perfil de la cuenta: ${error.message}`);
+    };
+    const profile = cleanProfile(stored);
+
+    // Con el token sobredimensionado no se puede escribir en la tabla, así que
+    // primero se compacta. La copia se borra solo cuando la tabla ya la tiene.
+    if (stored.datos_perfil) {
+        check(await supabase.auth.updateUser({ data: { organizator_profile: profile } }));
+        check(await supabase.auth.refreshSession());
+    }
+    check(await supabase.from('perfiles').upsert({
+        id: user.id,
+        nombre: profile.nombre || '',
+        objetivo_calorico_diario: Number(profile.objetivo_calorico_diario || 0),
+        aviso_entreno_minutos: parseInt(profile.aviso_entreno_minutos || 30, 10),
+        datos_perfil: profile,
+        updated_at: new Date().toISOString(),
+    }));
+    check(await supabase.auth.updateUser({ data: { organizator_profile: null } }));
+    check(await supabase.auth.refreshSession());
+    return user;
+}
+
+export async function syncFromSupabase() {
+    const user = await migrateProfileFromMetadata();
     if (!user) return memoryState;
 
     const results = await Promise.all([
@@ -655,12 +742,11 @@ export async function syncFromSupabase() {
     let perfil = profileResult.data;
     // Accounts created while email confirmation was required may not have had
     // a session during sign-up, so their profile row could not be inserted.
-    // Rebuild it from auth metadata on the first authenticated sync.
+    // migrateProfileFromMetadata normally creates it; this covers the rest.
     if (!perfil) {
         const recoveredProfile = {
             ...createDefaultProfile(),
-            ...(user.user_metadata?.organizator_profile || {}),
-            ...(memoryState?.profile || {}),
+            ...cleanProfile(memoryState?.profile),
             correo: user.email || memoryState?.profile?.correo || '',
         };
         const { data: insertedProfile, error: insertError } = await supabase
@@ -680,9 +766,8 @@ export async function syncFromSupabase() {
     const next = { ...memoryState };
     next.profile = {
         ...createDefaultProfile(),
-        ...(user.user_metadata?.organizator_profile || {}),
-        ...(perfil?.datos_perfil || {}),
-        ...(perfil || {}),
+        ...cleanProfile(perfil?.datos_perfil),
+        ...cleanProfile(perfil),
         correo: user.email || memoryState.profile.correo,
     };
     next.workSessions = (workResult.data || []).map((row) => ({ ...(row.datos || {}), ...row }));
@@ -719,16 +804,17 @@ async function requireCurrentUserId() {
 
 export async function updateProfileAndGoals(updates) {
     await getStoreState();
-    const updatedProfile = {
+    // Antes de guardar, para que unos metadatos antiguos no pisen este cambio.
+    await migrateProfileFromMetadata();
+    const prevWeight = Number(memoryState.profile?.peso_actual) || 0;
+    const newWeight = Number(updates.peso_actual);
+    const updatedProfile = cleanProfile({
         ...memoryState.profile,
         ...updates,
-    };
+        ...(prevWeight > 0 && newWeight > 0 && newWeight !== prevWeight ? { peso_anterior: prevWeight } : {}),
+    });
     const userId = await getCurrentUserId();
     if (!userId) throw new Error('Inicia sesión con Supabase para guardar tu perfil en la base de datos.');
-    const { error: authError } = await supabase.auth.updateUser({
-        data: { nombre: updatedProfile.nombre, organizator_profile: updatedProfile },
-    });
-    if (authError) throw new Error(`No se pudo actualizar el perfil: ${authError.message}`);
     const { error: profileError } = await supabase.from('perfiles').upsert({
         id: userId,
         nombre: updatedProfile.nombre || '',
@@ -993,6 +1079,28 @@ export async function deleteTransaction(id) {
     notifyListeners();
 }
 
+// Modo nómina: convierte lo 'Generado' en un ingreso real (Cobrado) a fecha de hoy
+export async function settleGeneratedWork() {
+    const state = await getStoreState();
+    const today = localDateString(new Date());
+    const back = new Date();
+    back.setDate(back.getDate() - 62);
+    const lastSettled = state.profile?.jornadas_liquidadas_hasta;
+    const startStr = lastSettled && lastSettled >= localDateString(back) ? lastSettled : localDateString(back);
+    const { economy } = computePeriodMetrics(state, { startStr, endStr: today, label: 'Pendiente' });
+    const amount = economy.generatedIncome;
+    if (!(amount > 0)) return 0;
+    await addTransaction({
+        fecha: today,
+        tipo: 'ingreso',
+        cantidad: amount,
+        categoria: 'Nómina',
+        descripcion: 'Liquidación de jornadas generadas',
+    });
+    await updateProfileAndGoals({ jornadas_liquidadas_hasta: today });
+    return amount;
+}
+
 export async function addMealRecord(meal) {
     const prevState = await getStoreState();
     const fecha = meal.fecha || getTodayStr();
@@ -1000,6 +1108,7 @@ export async function addMealRecord(meal) {
         id: null,
         fecha,
         hora: meal.hora,
+        tipo_comida: meal.tipo_comida || 'Otros/Snack',
         nombre_personalizado: meal.nombre_personalizado,
         alimentos: meal.alimentos,
     };
@@ -1013,6 +1122,7 @@ export async function addMealRecord(meal) {
     const { data: inserted, error } = await supabase.from('ingestas').insert([{
         registro_diario_id: regDiario.id,
         hora: meal.hora,
+        tipo_comida: meal.tipo_comida || 'Otros/Snack',
         nombre_personalizado: meal.nombre_personalizado,
         alimentos: meal.alimentos,
     }]).select().single();
@@ -1100,6 +1210,30 @@ export async function clearAllLocalData() {
     writeLocalStorage(memoryState);
     notifyListeners();
     return memoryState;
+}
+
+// Ciclo del balance neto: mes natural o ciclo de nómina (día de cobro configurable)
+export function getBalanceCycleRange(profile = {}, now = new Date()) {
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    if (profile?.ciclo_balance === 'nomina') {
+        const day = Math.min(28, Math.max(1, parseInt(profile.dia_nomina, 10) || 25));
+        const start = new Date(y, now.getDate() >= day ? m : m - 1, day);
+        const end = new Date(start.getFullYear(), start.getMonth() + 1, day - 1);
+        return { startStr: localDateString(start), endStr: localDateString(end), label: `Ciclo de nómina (día ${day})` };
+    }
+    return {
+        startStr: localDateString(new Date(y, m, 1)),
+        endStr: localDateString(new Date(y, m + 1, 0)),
+        label: 'Mes natural',
+    };
+}
+
+// 'Generado' = jornada acumulada pendiente de cobro (modo nómina); 'Cobrado' en el resto
+export function getWorkPayStatus(profile = {}, fecha) {
+    if (profile?.cobro_jornada !== 'nomina') return 'Cobrado';
+    const until = profile?.jornadas_liquidadas_hasta;
+    return until && String(fecha) <= until ? 'Cobrado' : 'Generado';
 }
 
 // Cálculo de rangos de fecha según periodo: 'diario' | 'semanal' | 'mensual' | 'anual'
@@ -1207,7 +1341,9 @@ function armWorkCompletionNotification() {
 // Motor de métricas por periodo ('diario' | 'semanal' | 'mensual' | 'anual')
 export function computePeriodMetrics(state, period = 'diario') {
     if (!state) return null;
-    const { startStr, endStr, label } = getDateRangeForPeriod(period);
+    const { startStr, endStr, label } = period === 'balance'
+        ? getBalanceCycleRange(state.profile)
+        : getDateRangeForPeriod(period);
     const inRange = (d) => {
         const day = getDateOnly(d);
         return day >= startStr && day <= endStr;
@@ -1248,6 +1384,8 @@ export function computePeriodMetrics(state, period = 'diario') {
     let overtimeHours = 0;
     let breakMinutes = 0;
     let workIncome = 0;
+    let generatedIncome = 0; // acumulado pendiente de nómina
+    let settledWorkIncome = 0; // ya liquidado: figura como ingreso en su transacción
     let splitShiftCount = 0;
 
     filteredWork.forEach((w) => {
@@ -1268,12 +1406,17 @@ export function computePeriodMetrics(state, period = 'diario') {
             ordinaryHours += netHours;
             workHours += netHours;
         }
-        workIncome += Number(w.ingreso_generado) || 0;
+        const income = Number(w.ingreso_generado) || 0;
+        workIncome += income;
+        if (getWorkPayStatus(state.profile, getDateOnly(w.fecha || w.hora_inicio)) === 'Generado') generatedIncome += income;
+        else if (state.profile?.cobro_jornada === 'nomina') settledWorkIncome += income;
     });
     scheduledWork.forEach((day) => {
         workHours += day.horas;
         ordinaryHours += day.horas;
         workIncome += day.ingreso;
+        if (getWorkPayStatus(state.profile, day.fecha) === 'Generado') generatedIncome += day.ingreso;
+        else if (state.profile?.cobro_jornada === 'nomina') settledWorkIncome += day.ingreso;
     });
     splitShiftCount += scheduledRecords.filter((session) => session.jornada_partida).length;
 
@@ -1297,7 +1440,8 @@ export function computePeriodMetrics(state, period = 'diario') {
         }
     });
 
-    const totalIncome = workIncome + extraIncome;
+    const realWorkIncome = workIncome - generatedIncome - settledWorkIncome;
+    const totalIncome = realWorkIncome + extraIncome;
     const netBalance = totalIncome - expenses;
     const savingsRate = totalIncome > 0 ? Math.round((netBalance / totalIncome) * 100) : 0;
 
@@ -1373,7 +1517,8 @@ export function computePeriodMetrics(state, period = 'diario') {
         },
         economy: {
             totalIncome: Math.round(totalIncome),
-            workIncome: Math.round(workIncome),
+            workIncome: Math.round(realWorkIncome),
+            generatedIncome: Math.round(generatedIncome),
             extraIncome: Math.round(extraIncome),
             expenses: Math.round(expenses),
             foodExpenses: Math.round(foodExpenses),
@@ -1411,7 +1556,7 @@ export function evaluateGoalsAndAdvice(state) {
 
     const todayMetrics = computePeriodMetrics(state, 'diario');
     const weekMetrics = computePeriodMetrics(state, 'semanal');
-    const monthMetrics = computePeriodMetrics(state, 'mensual');
+    const monthMetrics = computePeriodMetrics(state, 'balance');
     const p = state.profile || {};
 
     const goals = [];
@@ -1499,7 +1644,7 @@ export function evaluateGoalsAndAdvice(state) {
 
         goals.push({
             id: 'goal-savings',
-            title: 'Ahorro mensual',
+            title: 'Ahorro del ciclo',
             current,
             target,
             unit: '€',

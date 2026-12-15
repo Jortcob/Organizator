@@ -23,6 +23,7 @@ import {
 import DateTimePickerField from './DateTimePickerField';
 import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
 import { confirmDestructiveAction } from './confirmAction';
+import { THEME } from './theme';
 
 function parseHHMMToMinutes(hhmm) {
     if (!hhmm || !String(hhmm).includes(':')) return null;
@@ -972,7 +973,7 @@ export default function WorkScreen({ onNavigate }) {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#000000' },
+    container: { flex: 1, backgroundColor: THEME.work.bg },
     scrollContent: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 40 },
     innerWrap: { width: '100%', maxWidth: 520, alignSelf: 'center' },
     topNav: {
@@ -984,17 +985,17 @@ const styles = StyleSheet.create({
     backBtn: { paddingVertical: 6, paddingRight: 12 },
     backBtnText: { color: '#A1A1AA', fontSize: 14, fontWeight: '600' },
     manualBtn: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.work.card,
         paddingHorizontal: 12,
         paddingVertical: 7,
         borderRadius: 10,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.work.border,
     },
     manualBtnText: { color: '#38BDF8', fontSize: 12, fontWeight: '600' },
-    title: { color: '#FAFAFA', fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
+    title: { color: THEME.work.accent, fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
     subtitle: { color: '#A1A1AA', fontSize: 13, marginTop: 4, marginBottom: 18, lineHeight: 18 },
-    fixedScheduleButton: { backgroundColor: '#111114', borderWidth: 1, borderColor: '#27272E', borderRadius: 12, padding: 12, marginTop: -8, marginBottom: 18 },
+    fixedScheduleButton: { backgroundColor: THEME.work.card, borderWidth: 1, borderColor: '#27272E', borderRadius: 12, padding: 12, marginTop: -8, marginBottom: 18 },
     fixedScheduleButtonText: { color: '#38BDF8', fontSize: 13, fontWeight: '700', textAlign: 'center' },
     scheduleExampleButton: { backgroundColor: 'rgba(56, 189, 248, 0.12)', borderWidth: 1, borderColor: 'rgba(56, 189, 248, 0.35)', borderRadius: 10, padding: 10, marginBottom: 12 },
     scheduleExampleText: { color: '#7DD3FC', fontSize: 12, fontWeight: '700', textAlign: 'center' },
@@ -1014,11 +1015,11 @@ const styles = StyleSheet.create({
     scheduleRatesTitle: { color: '#FAFAFA', fontSize: 14, fontWeight: '700', marginTop: 10, marginBottom: 10 },
     kpiCard: {
         flexDirection: 'row',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.work.card,
         borderRadius: 18,
         paddingVertical: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.work.border,
         marginBottom: 18,
     },
     kpiItem: { flex: 1, alignItems: 'center' },
@@ -1026,11 +1027,11 @@ const styles = StyleSheet.create({
     kpiLabel: { color: '#71717A', fontSize: 11, marginBottom: 3 },
     kpiValue: { color: '#FAFAFA', fontSize: 16, fontWeight: '700' },
     timerCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.work.card,
         borderRadius: 22,
         padding: 20,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.work.border,
         alignItems: 'center',
         marginBottom: 24,
     },
@@ -1074,7 +1075,7 @@ const styles = StyleSheet.create({
         color: '#FAFAFA',
         fontSize: 13,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.work.border,
         marginTop: 14,
     },
     startBtn: {
@@ -1117,11 +1118,11 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#111114',
+        backgroundColor: THEME.work.card,
         borderRadius: 16,
         padding: 14,
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.work.border,
         marginBottom: 10,
     },
     sessionTopRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
@@ -1148,12 +1149,12 @@ const styles = StyleSheet.create({
     deleteBtn: { padding: 4 },
     deleteText: { color: '#52525B', fontSize: 14, fontWeight: '700' },
     emptyCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.work.card,
         borderRadius: 16,
         padding: 20,
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: '#232329',
+        borderColor: THEME.work.border,
     },
     emptyText: { color: '#71717A', fontSize: 13 },
     modalOverlay: {
@@ -1164,7 +1165,7 @@ const styles = StyleSheet.create({
         padding: 20,
     },
     modalCard: {
-        backgroundColor: '#111114',
+        backgroundColor: THEME.work.card,
         borderRadius: 20,
         padding: 20,
         width: '100%',
