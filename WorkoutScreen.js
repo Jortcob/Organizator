@@ -5,11 +5,24 @@ import {
     StyleSheet,
     ScrollView,
     TouchableOpacity,
-    TextInput,
     Alert,
     ActivityIndicator,
     Modal,
+    Image,
+    Platform,
 } from 'react-native';
+import { TextInput } from './DecimalTextInput';
+import * as ImagePicker from 'expo-image-picker';
+import BlueConfetti from './BlueConfetti';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const getMotivation = ({ great, prs, completion }) => {
+    if (prs > 0) return { title: '¡Récord personal! 🏆', text: 'Hoy has superado tu mejor marca. Así se construye el progreso: constancia y ganas de ir a más.' };
+    if (great) return { title: '¡Entrenamiento brutal! 🔥', text: 'Has completado la sesión con una intensidad enorme. Descansa, come bien y a por la siguiente.' };
+    if (completion >= 0.6) return { title: '¡Buen trabajo! 💪', text: 'Sesión sólida. Cada entrenamiento suma, y lo importante es que has venido.' };
+    return { title: '¡Pasito a pasito! 🙌', text: 'Lo difícil es empezar y ya lo has hecho. La próxima sesión irá aún mejor.' };
+};
 import {
     getStoreState,
     subscribeStore,
@@ -19,23 +32,31 @@ import {
     deleteUserExercise,
     addWorkoutRoutine,
     deleteWorkoutRoutine,
+    updateProfileAndGoals,
+    attachWorkoutPhoto,
+    getProgressPhotoUrls,
 } from './dataStore';
+import {
+    DEFAULT_EXERCISES,
+    getRestSeconds,
+    recommendRestSeconds,
+    estimateWorkoutCalories,
+    estimate1RM,
+    getGroupPlaceholder,
+    inferExerciseType,
+} from './exerciseCatalog';
 import { confirmDestructiveAction } from './confirmAction';
 import { THEME } from './theme';
 
-const DEFAULT_EXERCISES = [
-    { id: 'ex-1', nombre: 'Press de banca plano', grupo_muscular: 'Pecho', descanso_segundos: 120 },
-    { id: 'ex-2', nombre: 'Sentadilla con barra', grupo_muscular: 'Pierna', descanso_segundos: 180 },
-    { id: 'ex-3', nombre: 'Peso muerto', grupo_muscular: 'Espalda y pierna', descanso_segundos: 180 },
-    { id: 'ex-4', nombre: 'Press militar con barra', grupo_muscular: 'Hombro', descanso_segundos: 120 },
-    { id: 'ex-5', nombre: 'Remo con barra', grupo_muscular: 'Espalda', descanso_segundos: 90 },
-    { id: 'ex-6', nombre: 'Dominadas', grupo_muscular: 'Espalda', descanso_segundos: 120 },
-    { id: 'ex-7', nombre: 'Fondos en paralelas', grupo_muscular: 'Pecho y tríceps', descanso_segundos: 90 },
-    { id: 'ex-8', nombre: 'Prensa inclinada', grupo_muscular: 'Pierna', descanso_segundos: 120 },
-];
 
 export default function WorkoutScreen({ onNavigate }) {
     const [saving, setSaving] = useState(false);
+    const [profile, setProfile] = useState({});
+    const [summary, setSummary] = useState(null);
+    const [photoBusy, setPhotoBusy] = useState(false);
+    const [galleryVisible, setGalleryVisible] = useState(false);
+    const [photoUrls, setPhotoUrls] = useState({});
+    const [infoOpen, setInfoOpen] = useState({});
 
     const [workoutActive, setWorkoutActive] = useState(false);
     const [workoutStartTime, setWorkoutStartTime] = useState(null);
@@ -69,6 +90,7 @@ export default function WorkoutScreen({ onNavigate }) {
                 setWorkoutHistory(s.workouts || []);
                 setUserExercises(s.exercises || []);
                 setRoutines(s.routines || []);
+                setProfile(s.profile || {});
             }
         });
         const unsub = subscribeStore((s) => {
@@ -76,6 +98,7 @@ export default function WorkoutScreen({ onNavigate }) {
                 setWorkoutHistory([...(s.workouts || [])]);
                 setUserExercises([...(s.exercises || [])]);
                 setRoutines([...(s.routines || [])]);
+            setProfile({ ...(s.profile || {}) });
             }
         });
         return () => {
@@ -135,7 +158,9 @@ export default function WorkoutScreen({ onNavigate }) {
         });
 
         const durationMinutes = Math.max(1, Math.floor(elapsedSeconds / 60));
-        const calculatedKcal = null;
+        const calculatedKcal = completedSets > 0
+            ? estimateWorkoutCalories({ exercises: activeExercises, weightKg: profile.peso_actual, durationMinutes, tonnage: totalTonnage }).kcal
+            : null;
 
         return {
             totalTonnage: Math.round(totalTonnage),
@@ -144,7 +169,46 @@ export default function WorkoutScreen({ onNavigate }) {
             durationMinutes,
             calculatedKcal,
         };
-    }, [activeExercises, elapsedSeconds, workoutActive]);
+    }, [activeExercises, elapsedSeconds, workoutActive, profile.peso_actual]);
+
+    const getPreviousSets = (nombre) => {
+        for (const w of workoutHistory) {
+            const ex = (w.ejercicios_detalle || []).find((e) => e.nombre === nombre);
+            if (ex?.series?.length) return ex.series;
+        }
+        return [];
+    };
+
+    const getBest1RM = (nombre) => workoutHistory.reduce((best, w) => {
+        const ex = (w.ejercicios_detalle || []).find((e) => e.nombre === nombre);
+        return Math.max(best, ...(ex?.series || []).map((x) => estimate1RM(x.peso, x.reps)), 0);
+    }, 0);
+
+    const buildActiveExercise = (ex, sets) => ({
+        exerciseId: ex.exerciseId || ex.id,
+        nombre: ex.nombre,
+        grupo_muscular: ex.grupo_muscular || '',
+        tipo: inferExerciseType(ex),
+        musculos: ex.musculos || DEFAULT_EXERCISES.find((d) => d.nombre === ex.nombre)?.musculos || '',
+        tecnica: ex.tecnica || DEFAULT_EXERCISES.find((d) => d.nombre === ex.nombre)?.tecnica || '',
+        media_url: ex.media_url || DEFAULT_EXERCISES.find((d) => d.nombre === ex.nombre)?.media_url || null,
+        descanso_segundos: getRestSeconds(ex, profile),
+        sets,
+    });
+
+    const handleChangeRest = (exerciseIndex, delta) => {
+        const ex = activeExercises[exerciseIndex];
+        const value = Math.min(600, Math.max(15, (ex.descanso_segundos || 90) + delta));
+        setActiveExercises((prev) => prev.map((item, i) => (i === exerciseIndex ? { ...item, descanso_segundos: value } : item)));
+        updateProfileAndGoals({
+            descansos_ejercicio: { ...(profile.descansos_ejercicio || {}), [String(ex.nombre).toLowerCase()]: value },
+        }).catch(() => {});
+    };
+
+    const startRest = (seconds) => {
+        setRestSeconds(seconds);
+        setRestActive(true);
+    };
 
     const handleStartWorkout = () => {
         if (activeExercises.length === 0) {
@@ -170,13 +234,20 @@ export default function WorkoutScreen({ onNavigate }) {
 
             const willComplete = !targetSet.completado;
             targetSet.completado = willComplete;
+            if (willComplete) {
+                const e1 = estimate1RM(targetSet.peso, targetSet.reps);
+                const sessionBest = currentSets.reduce((m, x, i) => (i !== setIndex && x.completado ? Math.max(m, estimate1RM(x.peso, x.reps)) : m), 0);
+                const histBest = getBest1RM(currentExercise.nombre);
+                targetSet.pr = histBest > 0 && e1 > histBest && e1 > sessionBest;
+            } else {
+                targetSet.pr = false;
+            }
             currentSets[setIndex] = targetSet;
             currentExercise.sets = currentSets;
             next[exerciseIndex] = currentExercise;
 
             if (willComplete) {
-                setRestSeconds(currentExercise.descanso_segundos || 90);
-                setRestActive(true);
+                startRest(currentExercise.descanso_segundos || 90);
             }
 
             return next;
@@ -207,6 +278,7 @@ export default function WorkoutScreen({ onNavigate }) {
                 serie_numero: currentSets.length + 1,
                 reps: lastSet.reps,
                 peso: lastSet.peso,
+                rpe: '',
                 completado: false,
             });
 
@@ -224,7 +296,7 @@ export default function WorkoutScreen({ onNavigate }) {
                     exerciseId: ex.id,
                     nombre: ex.nombre,
                     grupo_muscular: ex.grupo_muscular || '',
-                    descanso_segundos: ex.descanso_segundos || 90,
+                    descanso_segundos: getRestSeconds(ex, profile),
                     sets: [{ reps: null, peso: null }],
                 }]);
             setAddExerciseModalVisible(false);
@@ -234,13 +306,7 @@ export default function WorkoutScreen({ onNavigate }) {
         }
         setActiveExercises((prev) => [
             ...prev,
-            {
-                exerciseId: ex.id,
-                nombre: ex.nombre,
-                grupo_muscular: ex.grupo_muscular,
-                descanso_segundos: ex.descanso_segundos || 120,
-                sets: [{ id: `s-${Date.now()}-1`, serie_numero: 1, reps: '', peso: '', completado: false }],
-            },
+            buildActiveExercise(ex, [{ id: `s-${Date.now()}-1`, serie_numero: 1, reps: '', peso: '', rpe: '', completado: false }]),
         ]);
         setAddExerciseModalVisible(false);
     };
@@ -300,19 +366,17 @@ export default function WorkoutScreen({ onNavigate }) {
     };
 
     const handleLoadRoutine = (routine) => {
-        setActiveExercises((routine.ejercicios || []).map((exercise, index) => ({
-            exerciseId: exercise.exerciseId || `routine-${routine.id}-${index}`,
-            nombre: exercise.nombre,
-            grupo_muscular: exercise.grupo_muscular || '',
-            descanso_segundos: exercise.descanso_segundos || 90,
-            sets: (exercise.sets?.length ? exercise.sets : [{ reps: '', peso: '' }]).map((set, setIndex) => ({
+        setActiveExercises((routine.ejercicios || []).map((exercise, index) => buildActiveExercise(
+            { ...exercise, exerciseId: exercise.exerciseId || `routine-${routine.id}-${index}` },
+            (exercise.sets?.length ? exercise.sets : [{ reps: '', peso: '' }]).map((set, setIndex) => ({
                 id: `routine-set-${Date.now()}-${index}-${setIndex}`,
                 serie_numero: setIndex + 1,
                 reps: set.reps ?? '',
                 peso: set.peso ?? '',
+                rpe: '',
                 completado: false,
-            })),
-        })));
+            }))
+        )));
     };
 
     const handleDeleteRoutine = (routine) => {
@@ -352,16 +416,20 @@ export default function WorkoutScreen({ onNavigate }) {
                     exercisesDetail.push({
                         nombre: ex.nombre,
                         grupo_muscular: ex.grupo_muscular,
+                        tipo: ex.tipo,
+                        descanso_segundos: ex.descanso_segundos,
                         series: doneSets.map((s) => ({
                             serie: s.serie_numero,
                             peso: parseFloat(s.peso) || 0,
                             reps: parseInt(s.reps, 10) || 0,
+                            ...(s.rpe !== '' && s.rpe != null && Number.isFinite(Number(s.rpe)) ? { rpe: Number(s.rpe) } : {}),
+                            ...(s.pr ? { pr: true } : {}),
                         })),
                     });
                 }
                 doneSets.forEach((s) => {
                     seriesPayload.push({
-                        ejercicio_id: ex.exerciseId.startsWith('ex-') ? null : ex.exerciseId,
+                        ejercicio_id: UUID_RE.test(String(ex.exerciseId)) ? ex.exerciseId : null,
                         serie_numero: s.serie_numero,
                         repeticiones_reales: parseInt(s.reps, 10) || 0,
                         peso_real: parseFloat(s.peso) || 0,
@@ -370,12 +438,12 @@ export default function WorkoutScreen({ onNavigate }) {
                 });
             });
 
-            await addWorkoutRecord(
+            const saved = await addWorkoutRecord(
                 {
                     fecha: dateStr,
                     hora_inicio: startTimeStr,
                     duracion_minutos: stats.durationMinutes,
-                    gasto_calorico: null,
+                    gasto_calorico: stats.calculatedKcal,
                     tipo_entrenamiento: 'Fuerza',
                     tonelaje: stats.totalTonnage,
                     series_totales: stats.completedSets,
@@ -384,10 +452,11 @@ export default function WorkoutScreen({ onNavigate }) {
                 exercisesDetail
             );
 
-            Alert.alert(
-                'Entrenamiento guardado',
-                `Moviste ${stats.totalTonnage.toLocaleString('es-ES')} kg. La app no estima las calorías quemadas.`
-            );
+            const prs = exercisesDetail.flatMap((e) => e.series.filter((x) => x.pr).map(() => e.nombre));
+            const completion = stats.totalSets ? stats.completedSets / stats.totalSets : 0;
+            const great = prs.length > 0 || (completion >= 0.9 && stats.completedSets >= 8) || (stats.calculatedKcal || 0) >= 300 || stats.durationMinutes >= 60;
+            setSummary({ workout: saved, prs, completion, great, photoUri: null });
+            setActiveExercises([]);
 
             setWorkoutActive(false);
             setElapsedSeconds(0);
@@ -397,6 +466,41 @@ export default function WorkoutScreen({ onNavigate }) {
             Alert.alert('Error al guardar', error.message);
         } finally {
             setSaving(false);
+        }
+    };
+
+    const pickPhoto = async (source) => {
+        if (!summary?.workout?.id) return;
+        try {
+            setPhotoBusy(true);
+            const perm = source === 'camera'
+                ? await ImagePicker.requestCameraPermissionsAsync()
+                : await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (!perm.granted) {
+                Alert.alert('Permiso necesario', source === 'camera' ? 'Permite el acceso a la cámara para hacer la foto.' : 'Permite el acceso a la galería para elegir la foto.');
+                return;
+            }
+            const options = { mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.7, allowsEditing: false };
+            const result = source === 'camera'
+                ? await ImagePicker.launchCameraAsync(options)
+                : await ImagePicker.launchImageLibraryAsync(options);
+            if (result.canceled || !result.assets?.[0]?.uri) return;
+            const path = await attachWorkoutPhoto(summary.workout.id, result.assets[0].uri);
+            setSummary((prev) => ({ ...prev, photoUri: result.assets[0].uri, workout: { ...prev.workout, foto_path: path } }));
+        } catch (error) {
+            Alert.alert('No se pudo guardar la foto', error.message);
+        } finally {
+            setPhotoBusy(false);
+        }
+    };
+
+    const openGallery = async () => {
+        setGalleryVisible(true);
+        const paths = workoutHistory.filter((w) => w.foto_path).map((w) => w.foto_path);
+        try {
+            setPhotoUrls(await getProgressPhotoUrls(paths));
+        } catch (error) {
+            Alert.alert('Galería', error.message);
         }
     };
 
@@ -435,7 +539,7 @@ export default function WorkoutScreen({ onNavigate }) {
 
                     <Text style={styles.title}>Entrenamiento</Text>
                     <Text style={styles.subtitle}>
-                        Registra los pesos y repeticiones que realmente hiciste. Las calorías quemadas no se estiman.
+                        Registra tus series, compara con tu marca anterior y estima las calorías de cada sesión.
                     </Text>
 
                     {/* KPI */}
@@ -450,7 +554,7 @@ export default function WorkoutScreen({ onNavigate }) {
                         <View style={styles.kpiItem}>
                             <Text style={styles.kpiLabel}>Calorías</Text>
                             <Text style={[styles.kpiValue, { color: '#F59E0B' }]}>
-                                —
+                                {stats.calculatedKcal == null ? '—' : stats.calculatedKcal}
                             </Text>
                         </View>
                         <View style={styles.kpiDivider} />
@@ -509,18 +613,44 @@ export default function WorkoutScreen({ onNavigate }) {
                     {activeExercises.map((ex, exIdx) => (
                         <View key={ex.exerciseId + exIdx} style={styles.exerciseCard}>
                             <View style={styles.exerciseHeader}>
-                                <View>
+                                <View style={{ flex: 1 }}>
                                     <Text style={styles.exerciseMuscle}>{ex.grupo_muscular || 'Grupo no indicado'}</Text>
                                     <Text style={styles.exerciseName}>{ex.nombre}</Text>
                                 </View>
-                                <Text style={styles.exerciseRest}>{ex.descanso_segundos}s desc.</Text>
+                                <TouchableOpacity style={styles.infoBtn} onPress={() => setInfoOpen((p) => ({ ...p, [exIdx]: !p[exIdx] }))} accessibilityLabel="Ver técnica">
+                                    <Text style={styles.infoBtnText}>{infoOpen[exIdx] ? '▲' : 'ⓘ'}</Text>
+                                </TouchableOpacity>
+                            </View>
+
+                            {infoOpen[exIdx] && (() => {
+                                const ph = getGroupPlaceholder(ex.grupo_muscular);
+                                return (
+                                    <View style={styles.infoBox}>
+                                        {ex.media_url
+                                            ? <Image source={{ uri: ex.media_url }} style={styles.infoMedia} resizeMode="cover" />
+                                            : <View style={[styles.infoMedia, styles.infoPlaceholder, { borderColor: ph.color }]}><Text style={{ fontSize: 40 }}>{ph.icon}</Text></View>}
+                                        <Text style={styles.infoLine}><Text style={styles.infoKey}>Músculos: </Text>{ex.musculos || ex.grupo_muscular || 'No indicado'}</Text>
+                                        <Text style={styles.infoLine}><Text style={styles.infoKey}>Técnica: </Text>{ex.tecnica || 'Sin descripción todavía.'}</Text>
+                                    </View>
+                                );
+                            })()}
+
+                            <View style={styles.restEditRow}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.restEditLabel}>Descanso: {ex.descanso_segundos}s</Text>
+                                    <Text style={styles.restEditHint}>Recomendado: {recommendRestSeconds(ex, profile)}s</Text>
+                                </View>
+                                <TouchableOpacity style={styles.restStepBtn} onPress={() => handleChangeRest(exIdx, -15)}><Text style={styles.restStepText}>−15s</Text></TouchableOpacity>
+                                <TouchableOpacity style={styles.restStepBtn} onPress={() => handleChangeRest(exIdx, 15)}><Text style={styles.restStepText}>+15s</Text></TouchableOpacity>
                             </View>
 
                             <View style={styles.tableHeader}>
-                                <Text style={[styles.colHeader, { width: 34 }]}>Set</Text>
-                                <Text style={[styles.colHeader, { flex: 1, textAlign: 'center' }]}>Peso (kg)</Text>
+                                <Text style={[styles.colHeader, { width: 28, textAlign: 'center' }]}>Serie</Text>
+                                <Text style={[styles.colHeader, { flex: 1.1, textAlign: 'center' }]}>Anterior</Text>
+                                <Text style={[styles.colHeader, { flex: 1, textAlign: 'center' }]}>Peso kg</Text>
                                 <Text style={[styles.colHeader, { flex: 1, textAlign: 'center' }]}>Reps</Text>
-                                <Text style={[styles.colHeader, { width: 42, textAlign: 'right' }]}>Ok</Text>
+                                <Text style={[styles.colHeader, { width: 44, textAlign: 'center' }]}>RPE</Text>
+                                <Text style={[styles.colHeader, { width: 40, textAlign: 'right' }]}>✓</Text>
                             </View>
 
                             {ex.sets.map((set, setIdx) => (
@@ -529,10 +659,15 @@ export default function WorkoutScreen({ onNavigate }) {
                                     style={[styles.setRow, set.completado && styles.setRowDone]}
                                 >
                                     <Text style={styles.setNum}>{set.serie_numero}</Text>
+                                    {(() => {
+                                        const prevSets = getPreviousSets(ex.nombre);
+                                        const prev = prevSets[setIdx] || prevSets[prevSets.length - 1];
+                                        return <Text style={styles.prevText} numberOfLines={1}>{prev ? `${prev.peso}kg×${prev.reps}` : '—'}</Text>;
+                                    })()}
                                     <View style={styles.setInputWrap}>
                                         <TextInput
                                             style={[styles.setInput, set.completado && styles.setInputDone]}
-                                            keyboardType="numeric"
+                                            keyboardType="decimal-pad"
                                             value={String(set.peso)}
                                             onChangeText={(v) => handleUpdateSet(exIdx, setIdx, 'peso', v)}
                                             editable={!set.completado}
@@ -541,9 +676,21 @@ export default function WorkoutScreen({ onNavigate }) {
                                     <View style={styles.setInputWrap}>
                                         <TextInput
                                             style={[styles.setInput, set.completado && styles.setInputDone]}
-                                            keyboardType="numeric"
+                                            keyboardType="decimal-pad"
                                             value={String(set.reps)}
                                             onChangeText={(v) => handleUpdateSet(exIdx, setIdx, 'reps', v)}
+                                            editable={!set.completado}
+                                        />
+                                    </View>
+                                    <View style={{ width: 44, paddingHorizontal: 2 }}>
+                                        <TextInput
+                                            style={[styles.setInput, set.completado && styles.setInputDone, { paddingHorizontal: 0 }]}
+                                            keyboardType="decimal-pad"
+                                            placeholder="-"
+                                            placeholderTextColor="#52525B"
+                                            maxLength={4}
+                                            value={String(set.rpe ?? '')}
+                                            onChangeText={(v) => handleUpdateSet(exIdx, setIdx, 'rpe', v)}
                                             editable={!set.completado}
                                         />
                                     </View>
@@ -553,6 +700,7 @@ export default function WorkoutScreen({ onNavigate }) {
                                     >
                                         <Text style={styles.checkIcon}>{set.completado ? '✓' : ''}</Text>
                                     </TouchableOpacity>
+                                    {set.pr && <Text style={styles.prBadge}>🏆</Text>}
                                 </View>
                             ))}
 
@@ -565,15 +713,16 @@ export default function WorkoutScreen({ onNavigate }) {
                         </View>
                     ))}
 
-                    <View style={styles.sectionHeaderRow}>
-                        <Text style={styles.sectionTitle}>Mis rutinas</Text>
-                        <TouchableOpacity style={styles.addSetBtn} onPress={() => openRoutineBuilder(false)}>
-                            <Text style={styles.addSetText}>+ Crear rutina</Text>
+                    <Text style={styles.sectionTitle}>Mis rutinas</Text>
+                    <View style={styles.routineActions}>
+                        <TouchableOpacity style={styles.actionBtn} activeOpacity={0.8} onPress={() => openRoutineBuilder(false)}>
+                            <Text style={styles.actionBtnText}>+ Crear rutina</Text>
                         </TouchableOpacity>
-                        {activeExercises.length > 0 && <TouchableOpacity style={[styles.addSetBtn, { marginLeft: 8 }]} onPress={() => openRoutineBuilder(true)}>
-                            <Text style={styles.addSetText}>Guardar sesión</Text>
-                        </TouchableOpacity>
-                        }
+                        {activeExercises.length > 0 && (
+                            <TouchableOpacity style={styles.actionBtn} activeOpacity={0.8} onPress={() => openRoutineBuilder(true)}>
+                                <Text style={styles.actionBtnText}>Guardar sesión</Text>
+                            </TouchableOpacity>
+                        )}
                     </View>
                     {routines.length === 0 ? (
                         <View style={styles.emptyCard}><Text style={styles.emptyText}>Aún no tienes rutinas guardadas.</Text></View>
@@ -591,7 +740,12 @@ export default function WorkoutScreen({ onNavigate }) {
                     ))}
 
                     {/* Historial */}
-                    <Text style={styles.sectionTitle}>Sesiones anteriores</Text>
+                    <View style={styles.galleryHeader}>
+                        <Text style={[styles.sectionTitle, { flex: 1 }]}>Sesiones anteriores</Text>
+                        <TouchableOpacity style={styles.galleryBtn} onPress={openGallery}>
+                            <Text style={styles.galleryBtnText}>📸 Progreso</Text>
+                        </TouchableOpacity>
+                    </View>
                     <Text style={styles.sectionHint}>Toca cualquier sesión para revisar ejercicios, pesos y repeticiones.</Text>
                     {workoutHistory.length === 0 ? (
                         <View style={styles.emptyCard}>
@@ -609,7 +763,7 @@ export default function WorkoutScreen({ onNavigate }) {
                                 </TouchableOpacity>
                                 <View style={{ alignItems: 'flex-end', gap: 5 }}>
                                     <Text style={styles.historyKcal}>{w.gasto_calorico == null ? 'Calorías sin medir' : `+${w.gasto_calorico} kcal`}</Text>
-                                    <Text style={styles.historyVol}>{w.tonelaje ? `${w.tonelaje} kg` : ''}</Text>
+                                    <Text style={styles.historyVol}>{w.foto_path ? '📸 ' : ''}{w.tonelaje ? `${w.tonelaje} kg` : ''}</Text>
                                     <TouchableOpacity onPress={() => handleDeleteWorkout(w)} style={styles.deleteOwnItemBtn} accessibilityLabel="Eliminar entrenamiento">
                                         <Text style={styles.deleteOwnItemText}>×</Text>
                                     </TouchableOpacity>
@@ -641,7 +795,7 @@ export default function WorkoutScreen({ onNavigate }) {
                                         <Text style={styles.exSelectName}>{item.nombre}</Text>
                                         <Text style={styles.exSelectGroup}>{item.grupo_muscular || 'Grupo no indicado'}</Text>
                                     </TouchableOpacity>
-                                    <Text style={styles.exSelectRest}>{item.descanso_segundos}s</Text>
+                                    <Text style={styles.exSelectRest}>{getRestSeconds(item, profile)}s</Text>
                                     {userExercises.some((exercise) => exercise.id === item.id) && (
                                         <TouchableOpacity onPress={() => handleDeleteExercise(item)} style={styles.deleteOwnItemBtn} accessibilityLabel={`Eliminar ejercicio ${item.nombre}`}>
                                             <Text style={styles.deleteOwnItemText}>×</Text>
@@ -705,6 +859,86 @@ export default function WorkoutScreen({ onNavigate }) {
                 </View>
             </Modal>
 
+            <Modal visible={!!summary} animationType="slide" onRequestClose={() => setSummary(null)}>
+                <View style={[styles.container, { flex: 1 }]}>
+                    {summary && (() => {
+                        const m = getMotivation({ great: summary.great, prs: summary.prs.length, completion: summary.completion });
+                        return (
+                            <>
+                                <ScrollView contentContainerStyle={styles.summaryContent} showsVerticalScrollIndicator={false}>
+                                    <View style={styles.innerWrap}>
+                                        <Text style={styles.detailOverline}>SESIÓN COMPLETADA</Text>
+                                        <Text style={styles.title}>Resumen del entrenamiento</Text>
+
+                                        <Text style={styles.exerciseLabel}>📸 Foto de la sesión (opcional)</Text>
+                                        {summary.photoUri && <Image source={{ uri: summary.photoUri }} style={styles.summaryPhoto} resizeMode="cover" />}
+                                        {photoBusy ? <ActivityIndicator color="#38BDF8" style={{ marginVertical: 12 }} /> : (
+                                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                                                {Platform.OS !== 'web' && <TouchableOpacity style={[styles.actionBtn, { flex: 1 }]} onPress={() => pickPhoto('camera')}><Text style={styles.actionBtnText}>📷 Hacer foto</Text></TouchableOpacity>}
+                                                <TouchableOpacity style={[styles.actionBtn, { flex: 1 }]} onPress={() => pickPhoto('library')}><Text style={styles.actionBtnText}>🖼 Galería</Text></TouchableOpacity>
+                                            </View>
+                                        )}
+
+                                        <Text style={styles.exerciseLabel}>Datos del entrenamiento</Text>
+                                        <View style={styles.detailStatsRow}>
+                                            <View style={styles.detailStatBox}><Text style={styles.detailStatLabel}>Duración</Text><Text style={styles.detailStatVal}>{summary.workout.duracion_minutos} min</Text></View>
+                                            <View style={styles.detailStatBox}><Text style={styles.detailStatLabel}>Volumen</Text><Text style={styles.detailStatVal}>{summary.workout.tonelaje} kg</Text></View>
+                                        </View>
+                                        <View style={styles.detailStatsRow}>
+                                            <View style={styles.detailStatBox}><Text style={styles.detailStatLabel}>Series</Text><Text style={styles.detailStatVal}>{summary.workout.series_totales}</Text></View>
+                                            <View style={styles.detailStatBox}><Text style={styles.detailStatLabel}>Gasto est.</Text><Text style={[styles.detailStatVal, { color: '#F59E0B' }]}>{summary.workout.gasto_calorico} kcal</Text></View>
+                                        </View>
+                                        {summary.prs.length > 0 && (
+                                            <Text style={styles.prSummary}>🏆 {summary.prs.length} récord{summary.prs.length > 1 ? 's' : ''} personal{summary.prs.length > 1 ? 'es' : ''}: {[...new Set(summary.prs)].join(', ')}</Text>
+                                        )}
+                                        <Text style={styles.sectionHint}>
+                                            Estimación con MET, tu peso{profile.peso_actual ? ` (${profile.peso_actual} kg)` : ' (70 kg por defecto)'}, duración e intensidad. Se suma a tu balance diario.
+                                        </Text>
+
+                                        <View style={styles.motivationCard}>
+                                            <Text style={styles.motivationTitle}>{m.title}</Text>
+                                            <Text style={styles.motivationText}>{m.text}</Text>
+                                        </View>
+
+                                        <TouchableOpacity style={styles.finishBtn} onPress={() => setSummary(null)}>
+                                            <Text style={styles.finishBtnText}>Terminar</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </ScrollView>
+                                <BlueConfetti active={summary.great} />
+                            </>
+                        );
+                    })()}
+                </View>
+            </Modal>
+
+            <Modal visible={galleryVisible} transparent animationType="fade" onRequestClose={() => setGalleryVisible(false)}>
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.modalCard, { maxHeight: '86%' }]}>
+                        <Text style={styles.modalTitle}>Galería de progreso</Text>
+                        <ScrollView>
+                            {workoutHistory.filter((w) => w.foto_path).length === 0 ? (
+                                <Text style={styles.emptyText}>Aún no has guardado fotos de progreso.</Text>
+                            ) : (
+                                <View style={styles.galleryGrid}>
+                                    {[...workoutHistory].filter((w) => w.foto_path).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map((w) => (
+                                        <View key={w.id} style={styles.galleryItem}>
+                                            {photoUrls[w.foto_path]
+                                                ? <Image source={{ uri: photoUrls[w.foto_path] }} style={styles.galleryImg} resizeMode="cover" />
+                                                : <View style={[styles.galleryImg, styles.infoPlaceholder]}><ActivityIndicator color="#FB7185" /></View>}
+                                            <Text style={styles.galleryDate}>{w.fecha}</Text>
+                                        </View>
+                                    ))}
+                                </View>
+                            )}
+                        </ScrollView>
+                        <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setGalleryVisible(false)}>
+                            <Text style={styles.modalCloseText}>Cerrar</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
+
             {/* Modal Detalle de Sesión Anterior */}
             <Modal
                 visible={!!selectedSession}
@@ -750,7 +984,7 @@ export default function WorkoutScreen({ onNavigate }) {
                                                     <View key={sIdx} style={styles.detailSetRow}>
                                                         <Text style={styles.detailSetNum}>Serie {s.serie || sIdx + 1}</Text>
                                                         <Text style={styles.detailSetVal}>
-                                                            {s.peso} kg × {s.reps} reps
+                                                            {s.pr ? '🏆 ' : ''}{s.peso} kg × {s.reps} reps{s.rpe != null ? ` · RPE ${s.rpe}` : ''}
                                                         </Text>
                                                         <Text style={styles.detailSetVol}>
                                                             {Math.round((Number(s.peso) || 0) * (Number(s.reps) || 0))} kg
@@ -844,16 +1078,22 @@ const styles = StyleSheet.create({
     startBtn: {
         backgroundColor: '#FB7185',
         borderRadius: 14,
-        paddingVertical: 15,
+        minHeight: 54,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
         alignItems: 'center',
+        justifyContent: 'center',
         marginBottom: 20,
     },
     startBtnText: { color: '#000000', fontSize: 15, fontWeight: '700' },
     finishBtn: {
         backgroundColor: '#34D399',
         borderRadius: 14,
-        paddingVertical: 15,
+        minHeight: 54,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
         alignItems: 'center',
+        justifyContent: 'center',
         marginBottom: 20,
     },
     finishBtnText: { color: '#000000', fontSize: 15, fontWeight: '700' },
@@ -916,7 +1156,10 @@ const styles = StyleSheet.create({
     addSetBtn: {
         marginTop: 6,
         alignItems: 'center',
-        paddingVertical: 8,
+        justifyContent: 'center',
+        minHeight: 44,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
         backgroundColor: '#18181C',
         borderRadius: 10,
     },
@@ -925,6 +1168,36 @@ const styles = StyleSheet.create({
     dayChipActive: { backgroundColor: '#FB7185', borderColor: '#FB7185' },
     dayChipText: { color: '#A1A1AA', fontSize: 11, fontWeight: '600' },
     dayChipTextActive: { color: '#000000' },
+    summaryContent: { paddingHorizontal: 20, paddingTop: 50, paddingBottom: 50 },
+    summaryPhoto: { width: '100%', aspectRatio: 3 / 4, borderRadius: 14, marginBottom: 10 },
+    motivationCard: { backgroundColor: 'rgba(56,189,248,0.12)', borderColor: '#38BDF8', borderWidth: 1, borderRadius: 16, padding: 16, marginVertical: 16 },
+    motivationTitle: { color: '#38BDF8', fontSize: 18, fontWeight: '800', marginBottom: 6 },
+    motivationText: { color: '#E4E4E7', fontSize: 14, lineHeight: 20 },
+    routineActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 12 },
+    actionBtn: { flexGrow: 1, flexBasis: 140, minHeight: 48, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#27272E', borderWidth: 1, borderColor: '#3F3F46', alignItems: 'center', justifyContent: 'center' },
+    actionBtnText: { color: '#FAFAFA', fontSize: 14, fontWeight: '700', textAlign: 'center' },
+    infoBtn: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#18181C' },
+    infoBtnText: { color: '#A1A1AA', fontSize: 16 },
+    infoBox: { backgroundColor: '#18181C', borderRadius: 12, padding: 10, marginBottom: 12 },
+    infoMedia: { width: '100%', height: 140, borderRadius: 10, marginBottom: 8 },
+    infoPlaceholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#0F0F12', borderWidth: 1, borderColor: '#27272E' },
+    infoLine: { color: '#A1A1AA', fontSize: 12, lineHeight: 17, marginTop: 2 },
+    infoKey: { color: '#FAFAFA', fontWeight: '700' },
+    restEditRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+    restEditLabel: { color: '#FAFAFA', fontSize: 13, fontWeight: '700' },
+    restEditHint: { color: '#71717A', fontSize: 11 },
+    restStepBtn: { minHeight: 38, minWidth: 54, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#27272E' },
+    restStepText: { color: '#FB7185', fontSize: 12, fontWeight: '700' },
+    prevText: { flex: 1.1, color: '#71717A', fontSize: 11, textAlign: 'center' },
+    prBadge: { position: 'absolute', right: -2, top: -6, fontSize: 12 },
+    prSummary: { color: '#F59E0B', fontSize: 13, fontWeight: '700', marginBottom: 8 },
+    galleryHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+    galleryBtn: { minHeight: 36, paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#18181C', alignItems: 'center', justifyContent: 'center' },
+    galleryBtnText: { color: '#FB7185', fontSize: 12, fontWeight: '700' },
+    galleryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    galleryItem: { width: '48%' },
+    galleryImg: { width: '100%', aspectRatio: 3 / 4, borderRadius: 10 },
+    galleryDate: { color: '#A1A1AA', fontSize: 11, marginTop: 3, textAlign: 'center' },
     sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 },
     sectionTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: '700', marginTop: 8, marginBottom: 4 },
     exerciseLabel: { color: '#FAFAFA', fontSize: 13, fontWeight: '600', marginTop: 12, marginBottom: 6 },

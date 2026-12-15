@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
     View,
@@ -5,11 +6,11 @@ import {
     StyleSheet,
     ScrollView,
     TouchableOpacity,
-    TextInput,
     Alert,
     ActivityIndicator,
     Modal,
 } from 'react-native';
+import { TextInput } from './DecimalTextInput';
 import {
     getStoreState,
     subscribeStore,
@@ -47,6 +48,18 @@ function getLocalDateString(date = new Date()) {
 }
 
 const WORKDAY_EXCEPTION_TYPES = ['Festivo', 'Vacaciones', 'Ausencia', 'Otro'];
+
+const LIVE_TIMER_KEY = 'organizator_live_work_timer';
+
+// Segundos trabajados y de descanso a partir de marcas de tiempo: el reloj sigue corriendo aunque se salga de la pantalla o de la app.
+const computeLiveSeconds = (t, now = Date.now()) => {
+    const currentBreak = t.breakStartMs ? now - t.breakStartMs : 0;
+    const breakMs = (t.breakMs || 0) + currentBreak;
+    return {
+        worked: Math.max(0, Math.floor((now - t.startMs - breakMs) / 1000)),
+        pause: Math.max(0, Math.floor(breakMs / 1000)),
+    };
+};
 
 export default function WorkScreen({ onNavigate }) {
     const todayDefault = getLocalDateString();
@@ -86,6 +99,39 @@ export default function WorkScreen({ onNavigate }) {
     const [manualNote, setManualNote] = useState('');
 
     const timerRef = useRef(null);
+    const liveRef = useRef(null); // { startMs, breakMs, breakStartMs, rate, note }
+
+    const persistLive = (value) => {
+        liveRef.current = value;
+        if (value) AsyncStorage.setItem(LIVE_TIMER_KEY, JSON.stringify(value)).catch(() => {});
+        else AsyncStorage.removeItem(LIVE_TIMER_KEY).catch(() => {});
+    };
+
+    const syncLive = () => {
+        const t = liveRef.current;
+        if (!t) return;
+        const { worked, pause } = computeLiveSeconds(t);
+        setSecondsElapsed(worked);
+        setBreakSeconds(pause);
+    };
+
+    // Restaura una jornada que seguía activa al volver a la pantalla o abrir la app.
+    useEffect(() => {
+        AsyncStorage.getItem(LIVE_TIMER_KEY).then((raw) => {
+            if (!raw) return;
+            try {
+                const t = JSON.parse(raw);
+                if (!t?.startMs) return;
+                liveRef.current = t;
+                setSessionStartTime(new Date(t.startMs));
+                setHourlyRate(String(t.rate ?? '45'));
+                setLiveNote(t.note || '');
+                setIsOnBreak(!!t.breakStartMs);
+                setIsTimerRunning(true);
+                syncLive();
+            } catch (e) { /* estado corrupto: se ignora */ }
+        });
+    }, []);
 
     const applyWeeklyScheduleToDate = (dateStr, schedule = weeklySchedule) => {
         const selectedDate = new Date(`${dateStr}T12:00:00`);
@@ -247,13 +293,7 @@ export default function WorkScreen({ onNavigate }) {
 
     useEffect(() => {
         if (isTimerRunning) {
-            timerRef.current = setInterval(() => {
-                if (isOnBreak) {
-                    setBreakSeconds((prev) => prev + 1);
-                } else {
-                    setSecondsElapsed((prev) => prev + 1);
-                }
-            }, 1000);
+            timerRef.current = setInterval(syncLive, 1000);
         } else if (timerRef.current) {
             clearInterval(timerRef.current);
         }
@@ -305,17 +345,28 @@ export default function WorkScreen({ onNavigate }) {
             Alert.alert('Tarifa requerida', 'Introduce una tarifa por hora válida antes de empezar.');
             return;
         }
-        setSessionStartTime(new Date());
+        const now = new Date();
+        persistLive({ startMs: now.getTime(), breakMs: 0, breakStartMs: null, rate, note: liveNote });
+        setSessionStartTime(now);
         setIsOnBreak(false);
         setBreakSeconds(0);
+        setSecondsElapsed(0);
         setIsTimerRunning(true);
     };
 
     const handleToggleBreak = () => {
+        const t = liveRef.current;
+        if (!t) return;
+        const now = Date.now();
+        persistLive(t.breakStartMs
+            ? { ...t, breakMs: (t.breakMs || 0) + (now - t.breakStartMs), breakStartMs: null }
+            : { ...t, breakStartMs: now });
         setIsOnBreak((prev) => !prev);
+        syncLive();
     };
 
     const resetLiveTimer = () => {
+        persistLive(null);
         setIsTimerRunning(false);
         setIsOnBreak(false);
         setSecondsElapsed(0);
@@ -324,10 +375,10 @@ export default function WorkScreen({ onNavigate }) {
         setLiveNote('');
     };
 
-    const saveLiveSession = async (startTime, endTime, rate, totalGenerated) => {
+    const saveLiveSession = async (startTime, endTime, rate, totalGenerated, workedSeconds = secondsElapsed) => {
         try {
             setSaving(true);
-            const workedHrs = Number((secondsElapsed / 3600).toFixed(2));
+            const workedHrs = Number((workedSeconds / 3600).toFixed(2));
             const breakMins = Math.round(breakSeconds / 60);
             const tStartStr = `${String(startTime.getHours()).padStart(2, '0')}:${String(startTime.getMinutes()).padStart(2, '0')}`;
             const tEndStr = `${String(endTime.getHours()).padStart(2, '0')}:${String(endTime.getMinutes()).padStart(2, '0')}`;
@@ -367,23 +418,30 @@ export default function WorkScreen({ onNavigate }) {
     const handleStopTimer = async () => {
         if (!sessionStartTime) return;
         const endTime = new Date();
-        const durationHours = secondsElapsed / 3600;
+        let worked = secondsElapsed;
+        if (liveRef.current) {
+            const live = computeLiveSeconds(liveRef.current, endTime.getTime());
+            worked = live.worked;
+            setSecondsElapsed(live.worked);
+            setBreakSeconds(live.pause);
+        }
+        const durationHours = worked / 3600;
         const rate = parseFloat(hourlyRate) || 0;
         const totalGenerated = Number((durationHours * rate).toFixed(2));
 
-        if (secondsElapsed < 60) {
+        if (worked < 60) {
             Alert.alert(
                 'Sesión muy corta',
                 'La sesión activa duró menos de un minuto. ¿Quieres descartarla o guardarla?',
                 [
                     { text: 'Descartar', style: 'destructive', onPress: resetLiveTimer },
-                    { text: 'Guardar', onPress: () => saveLiveSession(sessionStartTime, endTime, rate, totalGenerated) },
+                    { text: 'Guardar', onPress: () => saveLiveSession(sessionStartTime, endTime, rate, totalGenerated, worked) },
                 ]
             );
             return;
         }
 
-        await saveLiveSession(sessionStartTime, endTime, rate, totalGenerated);
+        await saveLiveSession(sessionStartTime, endTime, rate, totalGenerated, worked);
     };
 
     const handleSaveManualSession = async () => {
@@ -437,7 +495,22 @@ export default function WorkScreen({ onNavigate }) {
     };
 
     const handleDelete = (id) => {
-        confirmDestructiveAction('Eliminar registro', '¿Quieres borrar esta jornada?', () => deleteWorkSession(id));
+        const session = sessions.find((s) => s.id === id);
+        const date = session ? String(session.fecha || session.hora_inicio || '').slice(0, 10) : '';
+        // Si ese día tiene horario fijo, al borrar el registro reaparecería como jornada automática.
+        const wouldReappear = !!date && getCompletedScheduledWork(
+            { profile: workProfile, workSessions: sessions.filter((s) => s.id !== id) }, date, date,
+        ).length > 0;
+        confirmDestructiveAction(
+            'Eliminar registro',
+            wouldReappear
+                ? `¿Quieres borrar esta jornada? Como ${date} tiene horario fijo, también se marcará como día sin jornada para que no reaparezca.`
+                : '¿Quieres borrar esta jornada?',
+            async () => {
+                await deleteWorkSession(id);
+                if (wouldReappear) await saveWorkdayException({ fecha: date, tipo: 'Ausencia' });
+            },
+        );
     };
 
     const todayStr = getLocalDateString();
@@ -587,7 +660,7 @@ export default function WorkScreen({ onNavigate }) {
                                     ))}
                                     <TextInput
                                         style={styles.customRateInput}
-                                        keyboardType="numeric"
+                                        keyboardType="decimal-pad"
                                         value={hourlyRate}
                                         onChangeText={setHourlyRate}
                                         placeholder="Otra"
@@ -602,7 +675,7 @@ export default function WorkScreen({ onNavigate }) {
                             placeholder="Nota o proyecto de la jornada (opcional)"
                             placeholderTextColor="#52525B"
                             value={liveNote}
-                            onChangeText={setLiveNote}
+                            onChangeText={(v) => { setLiveNote(v); if (liveRef.current) persistLive({ ...liveRef.current, note: v }); }}
                         />
 
                         {!isTimerRunning ? (
@@ -797,7 +870,7 @@ export default function WorkScreen({ onNavigate }) {
                                     <Text style={styles.inputLabel}>Descanso (min)</Text>
                                     <TextInput
                                         style={styles.modalInput}
-                                        keyboardType="numeric"
+                                        keyboardType="decimal-pad"
                                         value={breakMinutesInput}
                                         onChangeText={setBreakMinutesInput}
                                         placeholder="15"
@@ -808,7 +881,7 @@ export default function WorkScreen({ onNavigate }) {
                                     <Text style={styles.inputLabel}>Precio por hora (se suma a ingresos)</Text>
                                     <TextInput
                                         style={styles.modalInput}
-                                        keyboardType="numeric"
+                                        keyboardType="decimal-pad"
                                         value={manualRate}
                                         onChangeText={setManualRate}
                                         placeholder="45"
@@ -823,7 +896,7 @@ export default function WorkScreen({ onNavigate }) {
                                     <Text style={styles.inputLabel}>Horas extra</Text>
                                     <TextInput
                                         style={styles.modalInput}
-                                        keyboardType="numeric"
+                                        keyboardType="decimal-pad"
                                         value={extraHoursInput}
                                         onChangeText={setExtraHoursInput}
                                         placeholder="0"
@@ -834,7 +907,7 @@ export default function WorkScreen({ onNavigate }) {
                                     <Text style={styles.inputLabel}>Precio hora extra (€)</Text>
                                     <TextInput
                                         style={styles.modalInput}
-                                        keyboardType="numeric"
+                                        keyboardType="decimal-pad"
                                         value={extraRateInput}
                                         onChangeText={setExtraRateInput}
                                         placeholder="60"

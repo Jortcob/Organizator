@@ -1044,8 +1044,9 @@ export async function addWorkSession(session) {
 
 export async function deleteWorkSession(id) {
     await getStoreState();
-    const { error } = await supabase.from('jornadas_trabajo').delete().eq('id', id);
+    const { data: removed, error } = await supabase.from('jornadas_trabajo').delete().eq('id', id).select('id');
     if (error) throw new Error(`No se pudo eliminar la jornada: ${error.message}`);
+    if (!removed?.length) throw new Error('La base de datos no eliminó la jornada (sin permiso o ya no existe). Recarga la app e inténtalo de nuevo.');
     memoryState = {
         ...memoryState,
         workSessions: memoryState.workSessions.filter((w) => w.id !== id),
@@ -1190,6 +1191,19 @@ export async function deleteMealRecord(id) {
     notifyListeners();
 }
 
+export async function removeFoodFromMeal(id, foodIndex) {
+    await getStoreState();
+    const meal = (memoryState.meals || []).find((m) => m.id === id);
+    if (!meal) return;
+    const remaining = (meal.alimentos || []).filter((_, i) => i !== foodIndex);
+    if (remaining.length === 0) return deleteMealRecord(id);
+    const { error } = await supabase.from('ingestas').update({ alimentos: remaining }).eq('id', id);
+    if (error) throw new Error(`No se pudo actualizar la comida: ${error.message}`);
+    memoryState = { ...memoryState, meals: memoryState.meals.map((m) => (m.id === id ? { ...m, alimentos: remaining } : m)) };
+    writeLocalStorage(memoryState);
+    notifyListeners();
+}
+
 export async function addWorkoutRecord(workout, seriesList = [], exercisesDetail = []) {
     const prevState = await getStoreState();
     const userId = await requireCurrentUserId();
@@ -1226,8 +1240,32 @@ export async function addWorkoutRecord(workout, seriesList = [], exercisesDetail
     return newItem;
 }
 
+export async function attachWorkoutPhoto(workoutId, uri) {
+    await getStoreState();
+    const userId = await requireCurrentUserId();
+    const path = `${userId}/${workoutId}-${Date.now()}.jpg`;
+    const buffer = await (await fetch(uri)).arrayBuffer();
+    const { error: uploadError } = await supabase.storage.from('progreso').upload(path, buffer, { contentType: 'image/jpeg' });
+    if (uploadError) throw new Error(`No se pudo subir la foto: ${uploadError.message}`);
+    const { error } = await supabase.from('entrenamientos').update({ foto_path: path }).eq('id', workoutId);
+    if (error) throw new Error(`No se pudo vincular la foto: ${error.message}`);
+    memoryState = { ...memoryState, workouts: memoryState.workouts.map((w) => (w.id === workoutId ? { ...w, foto_path: path } : w)) };
+    writeLocalStorage(memoryState);
+    notifyListeners();
+    return path;
+}
+
+export async function getProgressPhotoUrls(paths = []) {
+    if (!paths.length) return {};
+    const { data, error } = await supabase.storage.from('progreso').createSignedUrls(paths, 3600);
+    if (error) throw new Error(`No se pudieron cargar las fotos: ${error.message}`);
+    return Object.fromEntries((data || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
+}
+
 export async function deleteWorkoutRecord(id) {
     await getStoreState();
+    const photo = (memoryState.workouts || []).find((w) => w.id === id)?.foto_path;
+    if (photo) await supabase.storage.from('progreso').remove([photo]);
     const { error } = await supabase.from('entrenamientos').delete().eq('id', id);
     if (error) throw new Error(`No se pudo eliminar el entrenamiento: ${error.message}`);
     memoryState = { ...memoryState, workouts: (memoryState.workouts || []).filter((workout) => workout.id !== id) };

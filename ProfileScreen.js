@@ -2,13 +2,13 @@ import React, { useState, useEffect } from 'react';
 import {
     View,
     Text,
-    TextInput,
     TouchableOpacity,
     StyleSheet,
     ScrollView,
     Alert,
     ActivityIndicator,
 } from 'react-native';
+import { TextInput } from './DecimalTextInput';
 import { getStoreState, updateProfileAndGoals, logoutUser, getAuthSession } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
 import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
@@ -292,7 +292,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 <Text style={styles.label}>Ingresos fijos (€/mes)</Text>
                                 <TextInput
                                     style={styles.input}
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={ingresosFijos}
                                     onChangeText={setIngresosFijos}
                                     placeholder="0"
@@ -303,7 +303,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 <Text style={styles.label}>Gastos fijos (€/mes)</Text>
                                 <TextInput
                                     style={styles.input}
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={gastosFijos}
                                     onChangeText={setGastosFijos}
                                     placeholder="0"
@@ -316,7 +316,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 <Text style={styles.label}>Saldo disponible (€)</Text>
                                 <TextInput
                                     style={styles.input}
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={saldoDisponible}
                                     onChangeText={setSaldoDisponible}
                                     placeholder="0"
@@ -327,7 +327,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 <Text style={styles.label}>Precio €/hora</Text>
                                 <TextInput
                                     style={styles.input}
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={precioHora}
                                     onChangeText={setPrecioHora}
                                     placeholder="0"
@@ -354,7 +354,7 @@ export default function ProfileScreen({ onNavigate }) {
                         {cicloBalance === 'nomina' && (
                             <View style={styles.inputGroup}>
                                 <Text style={styles.label}>Día de cobro de la nómina (1-28)</Text>
-                                <TextInput style={styles.input} keyboardType="numeric" value={diaNomina} onChangeText={setDiaNomina} placeholder="25" placeholderTextColor="#52525B" />
+                                <TextInput style={styles.input} keyboardType="decimal-pad" value={diaNomina} onChangeText={setDiaNomina} placeholder="25" placeholderTextColor="#52525B" />
                             </View>
                         )}
                         <Text style={styles.label}>Horario laboral semanal</Text>
@@ -372,7 +372,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 <Text style={styles.label}>Peso actual (kg)</Text>
                                 <TextInput
                                     style={styles.input}
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={pesoActual}
                                     onChangeText={setPesoActual}
                                     placeholder="75"
@@ -383,7 +383,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 <Text style={styles.label}>Altura (cm)</Text>
                                 <TextInput
                                     style={styles.input}
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={alturaCm}
                                     onChangeText={setAlturaCm}
                                     placeholder="178"
@@ -396,7 +396,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 <Text style={styles.label}>Peso objetivo (kg)</Text>
                                 <TextInput
                                     style={styles.input}
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={pesoObjetivo}
                                     onChangeText={setPesoObjetivo}
                                     placeholder="72"
@@ -407,7 +407,7 @@ export default function ProfileScreen({ onNavigate }) {
                                 <Text style={styles.label}>Comidas al día</Text>
                                 <TextInput
                                     style={styles.input}
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={comidasAlDia}
                                     onChangeText={setComidasAlDia}
                                     placeholder="4"
@@ -475,7 +475,7 @@ export default function ProfileScreen({ onNavigate }) {
                             <Text style={styles.label}>Calorías diarias (kcal)</Text>
                             <TextInput
                                 style={styles.input}
-                                keyboardType="numeric"
+                                keyboardType="decimal-pad"
                                 value={objetivoCalorico}
                                 onChangeText={setObjetivoCalorico}
                                 placeholder="2400"
@@ -487,7 +487,7 @@ export default function ProfileScreen({ onNavigate }) {
                             <Text style={styles.label}>Horas de trabajo semanales (h)</Text>
                             <TextInput
                                 style={styles.input}
-                                keyboardType="numeric"
+                                keyboardType="decimal-pad"
                                 value={objetivoHoras}
                                 onChangeText={setObjetivoHoras}
                                 placeholder="40"
@@ -499,7 +499,7 @@ export default function ProfileScreen({ onNavigate }) {
                             <Text style={styles.label}>Ahorro neto mensual (€)</Text>
                             <TextInput
                                 style={styles.input}
-                                keyboardType="numeric"
+                                keyboardType="decimal-pad"
                                 value={objetivoAhorro}
                                 onChangeText={setObjetivoAhorro}
                                 placeholder="1500"
@@ -511,7 +511,7 @@ export default function ProfileScreen({ onNavigate }) {
                             <Text style={styles.label}>Entrenamientos por semana (sesiones)</Text>
                             <TextInput
                                 style={styles.input}
-                                keyboardType="numeric"
+                                keyboardType="decimal-pad"
                                 value={objetivoEntrenos}
                                 onChangeText={setObjetivoEntrenos}
                                 placeholder="4"
@@ -523,7 +523,7 @@ export default function ProfileScreen({ onNavigate }) {
                             <Text style={styles.label}>Aviso antes de entrenar (minutos)</Text>
                             <TextInput
                                 style={styles.input}
-                                keyboardType="numeric"
+                                keyboardType="decimal-pad"
                                 value={avisoEntreno}
                                 onChangeText={setAvisoEntreno}
                                 placeholder="30"

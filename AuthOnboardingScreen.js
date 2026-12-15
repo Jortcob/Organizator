@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
     View,
     Text,
-    TextInput,
     TouchableOpacity,
     StyleSheet,
     ScrollView,
@@ -12,6 +11,7 @@ import {
     LayoutAnimation,
     UIManager,
 } from 'react-native';
+import { TextInput } from './DecimalTextInput';
 import {
     loginWithCredentials,
     registerBasicAccount,
@@ -816,7 +816,7 @@ export default function AuthOnboardingScreen({
                                                             style={styles.input}
                                                             value={horasSueno}
                                                             onChangeText={setHorasSueno}
-                                                            keyboardType="numeric"
+                                                            keyboardType="decimal-pad"
                                                             placeholder="7.5"
                                                             placeholderTextColor="#52525B"
                                                         />
@@ -894,7 +894,7 @@ export default function AuthOnboardingScreen({
                                                             style={styles.input}
                                                             value={horasSemanales}
                                                             onChangeText={setHorasSemanales}
-                                                            keyboardType="numeric"
+                                                            keyboardType="decimal-pad"
                                                             placeholder="40"
                                                             placeholderTextColor="#52525B"
                                                         />
@@ -908,7 +908,7 @@ export default function AuthOnboardingScreen({
                                                             style={styles.input}
                                                             value={precioHora}
                                                             onChangeText={setPrecioHora}
-                                                            keyboardType="numeric"
+                                                            keyboardType="decimal-pad"
                                                             placeholder="Ej. 15"
                                                             placeholderTextColor="#52525B"
                                                         />
@@ -919,7 +919,7 @@ export default function AuthOnboardingScreen({
                                                             style={styles.input}
                                                             value={precioHoraExtra}
                                                             onChangeText={setPrecioHoraExtra}
-                                                            keyboardType="numeric"
+                                                            keyboardType="decimal-pad"
                                                             placeholder="Ej. 22"
                                                             placeholderTextColor="#52525B"
                                                         />
@@ -933,7 +933,7 @@ export default function AuthOnboardingScreen({
                                                             style={styles.input}
                                                             value={ingresosFijos}
                                                             onChangeText={setIngresosFijos}
-                                                            keyboardType="numeric"
+                                                            keyboardType="decimal-pad"
                                                             placeholder="Ej. 1800"
                                                             placeholderTextColor="#52525B"
                                                         />
@@ -944,7 +944,7 @@ export default function AuthOnboardingScreen({
                                                             style={styles.input}
                                                             value={gastosFijos}
                                                             onChangeText={setGastosFijos}
-                                                            keyboardType="numeric"
+                                                            keyboardType="decimal-pad"
                                                             placeholder="Ej. 750"
                                                             placeholderTextColor="#52525B"
                                                         />
@@ -958,7 +958,7 @@ export default function AuthOnboardingScreen({
                                                             style={styles.input}
                                                             value={saldoDisponible}
                                                             onChangeText={setSaldoDisponible}
-                                                            keyboardType="numeric"
+                                                            keyboardType="decimal-pad"
                                                             placeholder="Ej. 2500"
                                                             placeholderTextColor="#52525B"
                                                         />
@@ -969,7 +969,7 @@ export default function AuthOnboardingScreen({
                                                             style={styles.input}
                                                             value={metaAhorrar}
                                                             onChangeText={setMetaAhorrar}
-                                                            keyboardType="numeric"
+                                                            keyboardType="decimal-pad"
                                                             placeholder="Ej. 500"
                                                             placeholderTextColor="#52525B"
                                                         />
@@ -982,7 +982,7 @@ export default function AuthOnboardingScreen({
                                                         style={styles.input}
                                                         value={presupuestoComida}
                                                         onChangeText={setPresupuestoComida}
-                                                        keyboardType="numeric"
+                                                        keyboardType="decimal-pad"
                                                         placeholder="Ej. 70"
                                                         placeholderTextColor="#52525B"
                                                     />
@@ -1002,7 +1002,7 @@ export default function AuthOnboardingScreen({
                                                     style={styles.input}
                                                     value={pesoActual}
                                                     onChangeText={setPesoActual}
-                                                    keyboardType="numeric"
+                                                    keyboardType="decimal-pad"
                                                     placeholder="75"
                                                     placeholderTextColor="#52525B"
                                                 />
@@ -1013,7 +1013,7 @@ export default function AuthOnboardingScreen({
                                                     style={styles.input}
                                                     value={alturaCm}
                                                     onChangeText={setAlturaCm}
-                                                    keyboardType="numeric"
+                                                    keyboardType="decimal-pad"
                                                     placeholder="178"
                                                     placeholderTextColor="#52525B"
                                                 />
@@ -1024,7 +1024,7 @@ export default function AuthOnboardingScreen({
                                                     style={styles.input}
                                                     value={pesoObjetivo}
                                                     onChangeText={setPesoObjetivo}
-                                                    keyboardType="numeric"
+                                                    keyboardType="decimal-pad"
                                                     placeholder="72"
                                                     placeholderTextColor="#52525B"
                                                 />
@@ -1101,7 +1101,7 @@ export default function AuthOnboardingScreen({
                                                             style={styles.input}
                                                             value={aguaLitros}
                                                             onChangeText={setAguaLitros}
-                                                            keyboardType="numeric"
+                                                            keyboardType="decimal-pad"
                                                             placeholder="2.5"
                                                             placeholderTextColor="#52525B"
                                                         />
@@ -1143,7 +1143,7 @@ export default function AuthOnboardingScreen({
                                                         style={[styles.input, { marginTop: 10, paddingVertical: 8, fontSize: 13 }]}
                                                         value={kcalManual}
                                                         onChangeText={setKcalManual}
-                                                        keyboardType="numeric"
+                                                        keyboardType="decimal-pad"
                                                         placeholder={`Ajuste manual kcal (sugerido: ${nutritionPreview.targetKcal})`}
                                                         placeholderTextColor="#52525B"
                                                     />
@@ -1276,7 +1276,7 @@ export default function AuthOnboardingScreen({
                                                                     style={styles.input}
                                                                     value={prBanca}
                                                                     onChangeText={setPrBanca}
-                                                                    keyboardType="numeric"
+                                                                    keyboardType="decimal-pad"
                                                                     placeholder="85"
                                                                     placeholderTextColor="#52525B"
                                                                 />
@@ -1287,7 +1287,7 @@ export default function AuthOnboardingScreen({
                                                                     style={styles.input}
                                                                     value={prSentadilla}
                                                                     onChangeText={setPrSentadilla}
-                                                                    keyboardType="numeric"
+                                                                    keyboardType="decimal-pad"
                                                                     placeholder="110"
                                                                     placeholderTextColor="#52525B"
                                                                 />
@@ -1298,7 +1298,7 @@ export default function AuthOnboardingScreen({
                                                                     style={styles.input}
                                                                     value={prPesoMuerto}
                                                                     onChangeText={setPrPesoMuerto}
-                                                                    keyboardType="numeric"
+                                                                    keyboardType="decimal-pad"
                                                                     placeholder="140"
                                                                     placeholderTextColor="#52525B"
                                                                 />

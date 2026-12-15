@@ -5,11 +5,11 @@ import {
     StyleSheet,
     ScrollView,
     TouchableOpacity,
-    TextInput,
     Alert,
     ActivityIndicator,
     Modal,
 } from 'react-native';
+import { TextInput } from './DecimalTextInput';
 import {
     getStoreState,
     subscribeStore,
@@ -445,7 +445,7 @@ export default function FinanceScreen({ onNavigate }) {
                         <Text style={styles.inputLabel}>Importe (€)</Text>
                         <TextInput
                             style={styles.modalInput}
-                            keyboardType="numeric"
+                            keyboardType="decimal-pad"
                             placeholder="0.00"
                             placeholderTextColor="#52525B"
                             value={txAmount}

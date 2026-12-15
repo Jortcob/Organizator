@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
     View,
     Text,
-    TextInput,
     TouchableOpacity,
     StyleSheet,
     Alert,
@@ -12,14 +11,15 @@ import {
     ScrollView,
     Modal,
 } from 'react-native';
+import { TextInput } from './DecimalTextInput';
 import { supabase } from './supabase';
 import {
     getStoreState,
     subscribeStore,
     addMealRecord,
     deleteMealRecord,
+    removeFoodFromMeal,
     addCustomFood,
-    deleteCustomFood,
 } from './dataStore';
 import { confirmDestructiveAction } from './confirmAction';
 import { THEME, mealStyle } from './theme';
@@ -302,8 +302,9 @@ export default function AddMealScreen({ onNavigate }) {
         confirmDestructiveAction('Eliminar comida', '¿Quieres borrar este registro?', () => deleteMealRecord(id));
     };
 
-    const handleDeleteFood = (food) => {
-        confirmDestructiveAction('Eliminar alimento', `¿Quieres eliminar ${food.nombre} de tus alimentos guardados?`, () => deleteCustomFood(food.id));
+    const handleDeleteMealFood = (meal, foodIndex) => {
+        const food = (meal.alimentos || [])[foodIndex];
+        confirmDestructiveAction('Eliminar alimento', `¿Quitar ${food?.nombre || 'este alimento'} de esta toma?`, () => removeFoodFromMeal(meal.id, foodIndex));
     };
 
     const factorPreview = (parseFloat(gramos) || 0) / 100;
@@ -384,30 +385,6 @@ export default function AddMealScreen({ onNavigate }) {
                                 </TouchableOpacity>
                             )}
 
-                            {customFoods.length > 0 && (
-                                <>
-                                    <Text style={[styles.label, { marginTop: 18 }]}>
-                                        Mis alimentos añadidos
-                                    </Text>
-                                    <View style={styles.presetsGrid}>
-                                        {customFoods.map((food) => (
-                                            <View key={food.id} style={styles.presetWrap}>
-                                                <TouchableOpacity
-                                                    style={[styles.presetCard, styles.presetSelectCard, { borderColor: 'rgba(245,158,11,0.35)' }]}
-                                                    onPress={() => setAlimentoSeleccionado(food)}
-                                                >
-                                                    <Text style={styles.presetName} numberOfLines={2}>{food.nombre}</Text>
-                                                    <Text style={styles.presetMeta}>{food.kcal_100g} kcal · {food.proteina_100g}g P</Text>
-                                                </TouchableOpacity>
-                                                <TouchableOpacity style={styles.deleteOwnItemBtn} onPress={() => handleDeleteFood(food)} accessibilityLabel={`Eliminar ${food.nombre}`}>
-                                                    <Text style={styles.deleteOwnItemText}>×</Text>
-                                                </TouchableOpacity>
-                                            </View>
-                                        ))}
-                                    </View>
-                                </>
-                            )}
-                            {customFoods.length === 0 && <Text style={[styles.emptyText, { marginTop: 18 }]}>Aún no has guardado alimentos propios.</Text>}
                         </View>
                     ) : (
                         <View style={styles.card}>
@@ -427,7 +404,7 @@ export default function AddMealScreen({ onNavigate }) {
                             <Text style={styles.label}>Cantidad (gramos)</Text>
                             <TextInput
                                 style={styles.gramsInput}
-                                keyboardType="numeric"
+                                keyboardType="decimal-pad"
                                 value={gramos}
                                 onChangeText={setGramos}
                             />
@@ -529,20 +506,26 @@ export default function AddMealScreen({ onNavigate }) {
                             const totalProt = foods.reduce((a, f) => a + Number(f.proteina || 0), 0);
                             return (
                                 <View key={item.id} style={[styles.mealCard, { borderLeftWidth: 5, borderLeftColor: ms.accent }]}>
-                                    <View style={{ flex: 1, marginRight: 10 }}>
+                                    <View style={{ flex: 1 }}>
                                         <Text style={styles.mealName}>
                                             {item.nombre_personalizado || 'Comida'} · {String(item.hora || '').slice(0, 5)}
                                         </Text>
-                                        <Text style={styles.mealDetails}>
-                                            {foods.map((f) => `${f.nombre} (${f.gramos}g)`).join(', ')}
-                                        </Text>
-                                    </View>
-                                    <View style={styles.mealRight}>
-                                        <Text style={styles.mealKcal}>{Math.round(totalKcal)} kcal</Text>
-                                        <Text style={styles.mealProt}>{Math.round(totalProt)}g prot</Text>
-                                        <TouchableOpacity onPress={() => handleDelete(item.id)}>
-                                            <Text style={styles.deleteText}>✕</Text>
-                                        </TouchableOpacity>
+                                        {foods.map((f, fi) => (
+                                            <View key={`${item.id}-${fi}`} style={styles.foodRow}>
+                                                <Text style={[styles.mealDetails, { flex: 1 }]} numberOfLines={2}>
+                                                    {f.nombre} ({f.gramos}g) · {Math.round(Number(f.kcal || f.kcal_totales || 0))} kcal
+                                                </Text>
+                                                <TouchableOpacity
+                                                    style={styles.trashBtn}
+                                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                                    onPress={() => handleDeleteMealFood(item, fi)}
+                                                    accessibilityLabel={`Eliminar ${f.nombre}`}
+                                                >
+                                                    <Text style={styles.trashIcon}>🗑</Text>
+                                                </TouchableOpacity>
+                                            </View>
+                                        ))}
+                                        <Text style={styles.mealProt}>{Math.round(totalKcal)} kcal · {Math.round(totalProt)}g prot</Text>
                                     </View>
                                 </View>
                             );
@@ -602,7 +585,7 @@ export default function AddMealScreen({ onNavigate }) {
                                     style={styles.modalInput}
                                     placeholder="200"
                                     placeholderTextColor="#52525B"
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={newKcal}
                                     onChangeText={(value) => { setNewKcal(value); setLabelVerified(false); }}
                                 />
@@ -613,7 +596,7 @@ export default function AddMealScreen({ onNavigate }) {
                                     style={styles.modalInput}
                                     placeholder="22"
                                     placeholderTextColor="#52525B"
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={newProt}
                                     onChangeText={(value) => { setNewProt(value); setLabelVerified(false); }}
                                 />
@@ -627,7 +610,7 @@ export default function AddMealScreen({ onNavigate }) {
                                     style={styles.modalInput}
                                     placeholder="5"
                                     placeholderTextColor="#52525B"
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={newCarbs}
                                     onChangeText={(value) => { setNewCarbs(value); setLabelVerified(false); }}
                                 />
@@ -638,7 +621,7 @@ export default function AddMealScreen({ onNavigate }) {
                                     style={styles.modalInput}
                                     placeholder="8"
                                     placeholderTextColor="#52525B"
-                                    keyboardType="numeric"
+                                    keyboardType="decimal-pad"
                                     value={newGrasas}
                                     onChangeText={(value) => { setNewGrasas(value); setLabelVerified(false); }}
                                 />
@@ -815,6 +798,9 @@ const styles = StyleSheet.create({
     mealRight: { alignItems: 'flex-end', gap: 2 },
     mealKcal: { color: '#F59E0B', fontSize: 14, fontWeight: '700' },
     mealProt: { color: '#A1A1AA', fontSize: 11 },
+    foodRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 },
+    trashBtn: { minWidth: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: 'rgba(251,113,133,0.1)' },
+    trashIcon: { fontSize: 14 },
     deleteText: { color: '#52525B', fontSize: 13, fontWeight: '700', marginTop: 2 },
     emptyCard: {
         backgroundColor: THEME.meal.card,
