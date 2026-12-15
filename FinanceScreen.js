@@ -20,7 +20,10 @@ import {
     getCompletedScheduledWork,
     getWorkPayStatus,
     settleGeneratedWork,
+    rollSaldoDisponible,
+    getSaldoReal,
 } from './dataStore';
+import DateTimePickerField from './DateTimePickerField';
 import { confirmDestructiveAction } from './confirmAction';
 import { THEME } from './theme';
 
@@ -33,6 +36,7 @@ const CATEGORIES_EXPENSE = [
 ];
 
 const CATEGORIES_INCOME = [
+    { id: 'Nómina', label: '💵 Nómina' },
     { id: 'Facturación', label: '💼 Facturación' },
     { id: 'Inversiones', label: '📈 Inversiones' },
     { id: 'Extra', label: '✨ Extra' },
@@ -48,11 +52,14 @@ export default function FinanceScreen({ onNavigate }) {
     const [txAmount, setTxAmount] = useState('');
     const [txCategory, setTxCategory] = useState('Alimentación');
     const [txDescription, setTxDescription] = useState('');
+    const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const [txDate, setTxDate] = useState(todayStr);
 
     useEffect(() => {
         let mounted = true;
         getStoreState().then((s) => {
             if (mounted) setStoreState({ ...s });
+            rollSaldoDisponible().catch(() => {});
         });
         const unsub = subscribeStore((s) => {
             if (mounted) setStoreState({ ...s });
@@ -152,7 +159,7 @@ export default function FinanceScreen({ onNavigate }) {
         try {
             setSaving(true);
             await addTransaction({
-                fecha: new Date().toISOString(),
+                fecha: txDate && txDate !== todayStr() ? txDate : new Date().toISOString(),
                 tipo: txType,
                 categoria: txCategory,
                 cantidad: amount,
@@ -161,6 +168,7 @@ export default function FinanceScreen({ onNavigate }) {
             setModalVisible(false);
             setTxAmount('');
             setTxDescription('');
+            setTxDate(todayStr());
         } catch (err) {
             Alert.alert('Error', err.message);
         } finally {
@@ -280,9 +288,9 @@ export default function FinanceScreen({ onNavigate }) {
                             <Text style={styles.baseProfileTitle}>Tu base económica configurada</Text>
                             <View style={styles.baseProfileRow}>
                                 <View style={styles.baseCol}>
-                                    <Text style={styles.baseLbl}>Saldo inicial</Text>
+                                    <Text style={styles.baseLbl}>Saldo disponible</Text>
                                     <Text style={styles.baseVal}>
-                                        {Number(storeState.profile?.saldo_disponible || 0).toLocaleString('es-ES')} €
+                                        {getSaldoReal(storeState).toLocaleString('es-ES')} €
                                     </Text>
                                 </View>
                                 <View style={styles.baseCol}>
@@ -420,7 +428,7 @@ export default function FinanceScreen({ onNavigate }) {
                                 style={[styles.typeBtn, txType === 'ingreso' && styles.typeBtnIncome]}
                                 onPress={() => {
                                     setTxType('ingreso');
-                                    setTxCategory('Facturación');
+                                    setTxCategory('Nómina');
                                 }}
                             >
                                 <Text
@@ -467,6 +475,9 @@ export default function FinanceScreen({ onNavigate }) {
                                 </TouchableOpacity>
                             ))}
                         </ScrollView>
+
+                        <Text style={styles.inputLabel}>Fecha</Text>
+                        <DateTimePickerField style={styles.modalInput} mode="date" value={txDate} onChange={setTxDate} />
 
                         <Text style={styles.inputLabel}>Descripción</Text>
                         <TextInput

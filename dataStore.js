@@ -162,6 +162,7 @@ export const createDefaultProfile = () => ({
     precio_hora: 0,
     precio_hora_extra: 0,
     saldo_disponible: 0,
+    saldo_mes: '', // fecha (YYYY-MM-DD) desde la que cuenta el saldo_disponible base
     objetivo_ahorro_mensual: 0,
     gastos_fijos: 0,
     presupuesto_comida_semanal: 0,
@@ -807,6 +808,11 @@ export async function updateProfileAndGoals(updates) {
     // Antes de guardar, para que unos metadatos antiguos no pisen este cambio.
     await migrateProfileFromMetadata();
     const prevWeight = Number(memoryState.profile?.peso_actual) || 0;
+    // Si el usuario cambia el saldo a mano, ese valor corresponde al mes actual
+    if (updates.saldo_disponible !== undefined && updates.saldo_mes === undefined
+        && Number(updates.saldo_disponible) !== Number(memoryState.profile?.saldo_disponible || 0)) {
+        updates = { ...updates, saldo_mes: getBalanceCycleRange({ ...memoryState.profile, ...updates }).startStr };
+    }
     const newWeight = Number(updates.peso_actual);
     const updatedProfile = cleanProfile({
         ...memoryState.profile,
@@ -1069,14 +1075,43 @@ export async function addTransaction(tx) {
 
 export async function deleteTransaction(id) {
     await getStoreState();
+    const tx = memoryState.transactions.find((t) => t.id === id);
     const { error } = await supabase.from('transacciones_economicas').delete().eq('id', id);
     if (error) throw new Error(`No se pudo eliminar el movimiento: ${error.message}`);
+    // Ingreso de nómina: devuelve las jornadas liquidadas a 'Generado' restaurando la marca anterior
+    const isSettlement = tx?.es_liquidacion && tx.liquidacion_hasta
+        && memoryState.profile?.jornadas_liquidadas_hasta === tx.liquidacion_hasta;
     memoryState = {
         ...memoryState,
         transactions: memoryState.transactions.filter((t) => t.id !== id),
     };
     writeLocalStorage(memoryState);
     notifyListeners();
+    if (isSettlement) await updateProfileAndGoals({ jornadas_liquidadas_hasta: tx.liquidacion_previa || '' });
+}
+
+// Saldo disponible real: saldo base (a fecha `saldo_mes`) + balance de todos los movimientos desde entonces
+export function getSaldoReal(state) {
+    const profile = state?.profile || {};
+    const base = Number(profile.saldo_disponible) || 0;
+    const startStr = profile.saldo_mes || getBalanceCycleRange(profile).startStr;
+    const endStr = localDateString(new Date());
+    const { economy } = computePeriodMetrics(state, { startStr, endStr, label: 'Saldo' });
+    return Math.round((base + economy.netBalance) * 100) / 100;
+}
+
+// Ancla el saldo base al mes actual la primera vez
+export async function rollSaldoDisponible() {
+    const state = await getStoreState();
+    // Autocorrección: marca de liquidación sin ningún ingreso de nómina que la respalde (borrado antes de la reversión automática)
+    const until = state.profile?.jornadas_liquidadas_hasta;
+    const hasSettlementTx = (state.transactions || []).some((t) => t.es_liquidacion
+        || (t.tipo === 'ingreso' && t.descripcion === 'Liquidación de jornadas generadas'));
+    if (until && !hasSettlementTx) await updateProfileAndGoals({ jornadas_liquidadas_hasta: '' });
+    const cycleStart = getBalanceCycleRange(state.profile).startStr;
+    const ref = state.profile?.saldo_mes;
+    if (!ref || ref.length !== 10 || ref > cycleStart) return updateProfileAndGoals({ saldo_mes: cycleStart });
+    return state.profile;
 }
 
 // Modo nómina: convierte lo 'Generado' en un ingreso real (Cobrado) a fecha de hoy
@@ -1096,6 +1131,9 @@ export async function settleGeneratedWork() {
         cantidad: amount,
         categoria: 'Nómina',
         descripcion: 'Liquidación de jornadas generadas',
+        es_liquidacion: true,
+        liquidacion_previa: lastSettled || null,
+        liquidacion_hasta: today,
     });
     await updateProfileAndGoals({ jornadas_liquidadas_hasta: today });
     return amount;
