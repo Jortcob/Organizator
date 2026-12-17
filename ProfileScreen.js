@@ -12,6 +12,7 @@ import { TextInput } from './DecimalTextInput';
 import { getStoreState, updateProfileAndGoals, logoutUser, getAuthSession } from './dataStore';
 import DateTimePickerField from './DateTimePickerField';
 import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
+import PrimaryGoalPicker from './PrimaryGoalPicker';
 import { THEME } from './theme';
 
 export default function ProfileScreen({ onNavigate }) {
@@ -64,11 +65,13 @@ export default function ProfileScreen({ onNavigate }) {
 
     // Estado de sesión
     const [userEmail, setUserEmail] = useState(null);
+    const [profileSnapshot, setProfileSnapshot] = useState({});
 
     useEffect(() => {
         async function load() {
             const state = await getStoreState();
             const p = state.profile || {};
+            setProfileSnapshot(p);
             setNombre(p.nombre || '');
             setApellidos(p.apellidos || '');
             setFechaNacimiento(p.fecha_nacimiento || '');
@@ -470,6 +473,20 @@ export default function ProfileScreen({ onNavigate }) {
                     {/* Tarjeta Objetivos */}
                     <View style={styles.card}>
                         <Text style={styles.cardTitle}>Tus objetivos</Text>
+
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Objetivo físico principal</Text>
+                            <PrimaryGoalPicker
+                                profile={profileSnapshot}
+                                onChanged={(p) => {
+                                    setProfileSnapshot(p);
+                                    setObjetivoCalorico(String(p.objetivo_calorico_diario ?? 0));
+                                }}
+                            />
+                            <Text style={styles.helpText}>
+                                Al cambiarlo se recalculan tus calorías y macros recomendados (puedes ajustarlos después).
+                            </Text>
+                        </View>
 
                         <View style={styles.inputGroup}>
                             <Text style={styles.label}>Calorías diarias (kcal)</Text>

@@ -1,13 +1,14 @@
+import { Platform } from 'react-native';
 import { supabase } from './supabase';
 
 const LEGACY_STORAGE_KEY = '@organizator_store_v1';
 const SESSION_KEY = '@organizator_auth_session_v1';
 
 function getEmailConfirmationRedirect() {
-    if (typeof window !== 'undefined' && window.location?.origin) {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
         return `${window.location.origin}/`;
     }
-    return process.env.EXPO_PUBLIC_APP_URL || undefined;
+    return process.env.EXPO_PUBLIC_APP_URL || 'organizator://auth-callback';
 }
 
 const getUserStorageKey = (email) =>
@@ -521,6 +522,26 @@ export async function saveOnboardingProgress(profileUpdates = {}, { completed = 
     const updated = await updateProfileAndGoals(merged);
     notifyAuthListeners();
     return updated;
+}
+
+// Cambia el objetivo físico principal y recalcula calorías y macros recomendados.
+export async function changePrimaryGoal(goal, { recalculate = true } = {}) {
+    if (!['definicion', 'mantenimiento', 'volumen'].includes(goal)) {
+        throw new Error('Objetivo físico no válido.');
+    }
+    await getStoreState();
+    const updates = { objetivo_nutricional: goal };
+    if (recalculate) {
+        const calc = calculateNutritionTargets({ ...memoryState.profile, objetivo_nutricional: goal });
+        if (calc.targetKcal) {
+            updates.objetivo_calorico_diario = calc.targetKcal;
+            updates.objetivo_proteina_g = calc.proteinG;
+            updates.objetivo_carbohidratos_g = calc.carbsG;
+            updates.objetivo_grasas_g = calc.fatsG;
+        }
+    }
+    const profile = await updateProfileAndGoals(updates);
+    return { profile, recalculated: !!updates.objetivo_calorico_diario };
 }
 
 export async function registerWithOnboarding(profileData, password) {
@@ -1646,6 +1667,7 @@ export function evaluateGoalsAndAdvice(state) {
 
         goals.push({
             id: 'goal-calories',
+            profileField: 'objetivo_calorico_diario',
             title: 'Calorías hoy',
             current,
             target,
@@ -1684,6 +1706,7 @@ export function evaluateGoalsAndAdvice(state) {
 
         goals.push({
             id: 'goal-work',
+            profileField: 'objetivo_horas_semanales',
             title: 'Trabajo semanal',
             current,
             target,
@@ -1720,6 +1743,7 @@ export function evaluateGoalsAndAdvice(state) {
 
         goals.push({
             id: 'goal-savings',
+            profileField: 'objetivo_ahorro_mensual',
             title: 'Ahorro del ciclo',
             current,
             target,
@@ -1755,6 +1779,7 @@ export function evaluateGoalsAndAdvice(state) {
 
         goals.push({
             id: 'goal-workouts',
+            profileField: 'objetivo_entrenos_semanales',
             title: 'Entrenos semana',
             current,
             target,

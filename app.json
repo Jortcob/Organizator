@@ -4,7 +4,9 @@
     "slug": "organizator",
     "version": "1.0.0",
     "ios": {
-      "bundleIdentifier": "com.jiote.organizator"
+      "bundleIdentifier": "com.jiote.organizator",
+      "supportsTablet": false,
+      "buildNumber": "1"
     },
     "plugins": [
       [
@@ -20,6 +22,21 @@
       "display": "standalone",
       "backgroundColor": "#ffffff",
       "themeColor": "#000000"
-    }
+    },
+    "scheme": "organizator",
+    "orientation": "portrait",
+    "android": {
+      "package": "com.jiote.organizator",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "extra": {
+      "eas": {
+        "projectId": "dab92f41-42a6-4203-bde8-247a0df4ab3b"
+      }
+    },
+    "owner": "kobotic"
   }
 }

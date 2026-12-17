@@ -9,6 +9,7 @@ import {
     ActivityIndicator,
 } from 'react-native';
 import ProgressRing from './ProgressRing';
+import GoalDetailModal from './GoalDetailModal';
 import { fetchWeather } from './weather';
 import { generateSmartAdvice } from './advice';
 import { THEME } from './theme';
@@ -31,6 +32,7 @@ export default function DashboardScreen({ onNavigate }) {
     const [refreshing, setRefreshing] = useState(false);
     const [period, setPeriod] = useState('diario');
     const [weather, setWeather] = useState(null);
+    const [selectedGoalId, setSelectedGoalId] = useState(null);
 
     const weatherPlace = storeState?.profile?.ciudad || storeState?.profile?.provincia;
     useEffect(() => {
@@ -257,7 +259,12 @@ export default function DashboardScreen({ onNavigate }) {
 
                             <View style={styles.ringsGrid}>
                                 {goals.map((g) => (
-                                    <View key={g.id} style={styles.ringCard}>
+                                    <TouchableOpacity
+                                        key={g.id}
+                                        style={styles.ringCard}
+                                        activeOpacity={0.8}
+                                        onPress={() => setSelectedGoalId(g.id)}
+                                    >
                                         <ProgressRing
                                             size={64}
                                             strokeWidth={6}
@@ -276,7 +283,7 @@ export default function DashboardScreen({ onNavigate }) {
                                                 </View>
                                             )}
                                         </View>
-                                    </View>
+                                    </TouchableOpacity>
                                 ))}
                             </View>
                         </View>
@@ -396,6 +403,12 @@ export default function DashboardScreen({ onNavigate }) {
                     </View>
                 </View>
             </ScrollView>
+            <GoalDetailModal
+                goal={goals.find((g) => g.id === selectedGoalId) || null}
+                storeState={storeState}
+                onClose={() => setSelectedGoalId(null)}
+                onNavigate={onNavigate}
+            />
         </View>
     );
 }
