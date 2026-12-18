@@ -6,8 +6,12 @@ import { Platform } from 'react-native';
 const rawUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
 const rawKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
 
-const supabaseUrl = rawUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '') || 'https://gbvgtnjzoyazabexrxuc.supabase.co';
-const supabaseAnonKey = rawKey || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imdidmd0bmp6b3lhemFiZXhyeHVjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQzMDc4ODcsImV4cCI6MjEwOTg4Mzg4N30.jixxwPO9YGOY00KdQlcdBMneSHvB7qHOCBVlgk-BmkE';
+const supabaseUrl = rawUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
+const supabaseAnonKey = rawKey;
+
+if (!supabaseUrl || !supabaseAnonKey) {
+    throw new Error('Falta EXPO_PUBLIC_SUPABASE_URL o EXPO_PUBLIC_SUPABASE_ANON_KEY (usa solo la clave anon, nunca service_role).');
+}
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     global: {

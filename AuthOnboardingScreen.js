@@ -19,6 +19,7 @@ import {
     calculateNutritionTargets,
     getStoreState,
 } from './dataStore';
+import { sendPasswordReset, resendVerificationEmail } from './authLinks';
 import DateTimePickerField from './DateTimePickerField';
 import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
 
@@ -67,6 +68,14 @@ export default function AuthOnboardingScreen({
     // Login state
     const [loginEmail, setLoginEmail] = useState('');
     const [loginPassword, setLoginPassword] = useState('');
+    const [needsConfirm, setNeedsConfirm] = useState(false);
+    const [infoMsg, setInfoMsg] = useState('');
+
+    const runMail = async (fn, okMsg) => {
+        setErrorMsg(''); setInfoMsg('');
+        try { setLoading(true); await fn(loginEmail); setInfoMsg(okMsg); }
+        catch (e) { setErrorMsg(e.message); } finally { setLoading(false); }
+    };
 
     // Registro normal inicial (solo datos esenciales de cuenta)
     const [regNombre, setRegNombre] = useState('');
@@ -223,7 +232,15 @@ export default function AuthOnboardingScreen({
             await loginWithCredentials(loginEmail, loginPassword);
             if (onAuthenticated) onAuthenticated();
         } catch (err) {
-            setErrorMsg(err.message || 'No se pudo iniciar sesión.');
+            const msg = String(err.message || '');
+            if (/not confirmed/i.test(msg)) {
+                setNeedsConfirm(true);
+                setErrorMsg('Tu correo aún no está verificado. Revisa tu bandeja o reenvía el correo.');
+            } else if (/invalid login/i.test(msg)) {
+                setErrorMsg('Correo o contraseña incorrectos.');
+            } else {
+                setErrorMsg('No se pudo iniciar sesión. Inténtalo de nuevo.');
+            }
         } finally {
             setLoading(false);
         }
@@ -482,6 +499,12 @@ export default function AuthOnboardingScreen({
                         </View>
                     ) : null}
 
+                    {infoMsg ? (
+                        <View style={[styles.errorBanner, { borderColor: 'rgba(52,211,153,0.4)', backgroundColor: 'rgba(52,211,153,0.12)' }]}>
+                            <Text style={[styles.errorText, { color: '#6EE7B7' }]}>✓ {infoMsg}</Text>
+                        </View>
+                    ) : null}
+
                     {/* VISTA 1: LOGIN / REGISTRO NORMAL */}
                     {view === 'auth' ? (
                         <View>
@@ -553,6 +576,15 @@ export default function AuthOnboardingScreen({
                                         ) : (
                                             <Text style={styles.primaryBtnText}>Entrar</Text>
                                         )}
+                                    </TouchableOpacity>
+
+                                    {needsConfirm && (
+                                        <TouchableOpacity style={styles.switchHintBtn} onPress={() => runMail(resendVerificationEmail, 'Correo de verificación reenviado.')}>
+                                            <Text style={styles.switchHintHighlight}>Reenviar correo de verificación</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                    <TouchableOpacity style={styles.switchHintBtn} onPress={() => runMail(sendPasswordReset, 'Si el correo existe, recibirás un enlace para restablecer tu contraseña.')}>
+                                        <Text style={styles.switchHintText}>¿Olvidaste tu contraseña? <Text style={styles.switchHintHighlight}>Recupérala</Text></Text>
                                     </TouchableOpacity>
 
                                     <TouchableOpacity

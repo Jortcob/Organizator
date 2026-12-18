@@ -139,7 +139,7 @@ export default function AddMealScreen({ onNavigate }) {
             const { data, error } = await supabase
                 .from('alimentos')
                 .select('*')
-                .ilike('nombre', `%${searchQuery.trim()}%`)
+                .ilike('nombre', `%${searchQuery.trim().replace(/[\\%_]/g, '\\$&').slice(0, 80)}%`)
                 .limit(10);
 
             if (!error && data && data.length > 0) {

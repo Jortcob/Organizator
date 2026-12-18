@@ -9,13 +9,18 @@ import {
     ActivityIndicator,
 } from 'react-native';
 import { TextInput } from './DecimalTextInput';
-import { getStoreState, updateProfileAndGoals, logoutUser, getAuthSession } from './dataStore';
+import { getStoreState, updateProfileAndGoals, logoutUser, getAuthSession, deleteAccount } from './dataStore';
+import NotificationSettings from './NotificationSettings';
+import DeleteAccountModal from './DeleteAccountModal';
+import { clearNotificationData } from './notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePickerField from './DateTimePickerField';
 import WeeklyScheduleEditor, { getWeeklySchedule, isWeeklyScheduleValid, WEEKDAYS } from './WeeklyScheduleEditor';
 import PrimaryGoalPicker from './PrimaryGoalPicker';
 import { THEME } from './theme';
 
-export default function ProfileScreen({ onNavigate }) {
+export default function ProfileScreen({ onNavigate, onShowTutorial }) {
+    const [deleteVisible, setDeleteVisible] = useState(false);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [savedBanner, setSavedBanner] = useState(false);
@@ -173,6 +178,16 @@ export default function ProfileScreen({ onNavigate }) {
         } finally {
             setSaving(false);
         }
+    };
+
+    const handleDeleteAccount = async () => {
+        const session = await getAuthSession();
+        await deleteAccount(); // lanza si falla; el modal muestra el error
+        if (session?.userId) {
+            await clearNotificationData(session.userId);
+            await AsyncStorage.removeItem(`@organizator_has_seen_tutorial_${session.userId}`).catch(() => {});
+        }
+        setDeleteVisible(false);
     };
 
     const handleSignOut = async () => {
@@ -568,6 +583,8 @@ export default function ProfileScreen({ onNavigate }) {
                         )}
                     </TouchableOpacity>
 
+                    <NotificationSettings />
+
                     {/* Cuenta y sesión */}
                     <View style={styles.cloudCard}>
                         <View style={styles.cloudHeader}>
@@ -584,9 +601,20 @@ export default function ProfileScreen({ onNavigate }) {
                         <TouchableOpacity style={styles.logoutBtn} onPress={handleSignOut}>
                             <Text style={styles.logoutBtnText}>Cerrar sesión</Text>
                         </TouchableOpacity>
+
+                        {onShowTutorial && (
+                            <TouchableOpacity style={styles.logoutBtn} onPress={onShowTutorial}>
+                                <Text style={styles.logoutBtnText}>Ver tutorial de la app</Text>
+                            </TouchableOpacity>
+                        )}
+
+                        <TouchableOpacity style={[styles.logoutBtn, { borderColor: '#7F1D1D' }]} onPress={() => setDeleteVisible(true)}>
+                            <Text style={[styles.logoutBtnText, { color: '#F87171' }]}>Eliminar cuenta</Text>
+                        </TouchableOpacity>
                     </View>
                 </View>
             </ScrollView>
+            <DeleteAccountModal visible={deleteVisible} onCancel={() => setDeleteVisible(false)} onConfirm={handleDeleteAccount} />
         </View>
     );
 }
@@ -782,6 +810,7 @@ const styles = StyleSheet.create({
         gap: 10,
     },
     logoutBtn: {
+        marginTop: 10,
         backgroundColor: 'rgba(251, 113, 133, 0.14)',
         borderRadius: 12,
         paddingVertical: 12,

@@ -1,15 +1,11 @@
 import { Platform } from 'react-native';
 import { supabase } from './supabase';
+import { getAuthRedirectUrl } from './authLinks';
 
 const LEGACY_STORAGE_KEY = '@organizator_store_v1';
 const SESSION_KEY = '@organizator_auth_session_v1';
 
-function getEmailConfirmationRedirect() {
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
-        return `${window.location.origin}/`;
-    }
-    return process.env.EXPO_PUBLIC_APP_URL || 'organizator://auth-callback';
-}
+const getEmailConfirmationRedirect = getAuthRedirectUrl;
 
 const getUserStorageKey = (email) =>
     `@organizator_store_user_${String(email || 'default').trim().toLowerCase()}`;
@@ -653,19 +649,37 @@ export async function loginWithCredentials(emailInput, password) {
     return activeAuthSession;
 }
 
+function purgeLocalUserData(email) {
+    if (email) writeStorageItem(getUserStorageKey(email), null);
+    writeStorageItem(`${LEGACY_STORAGE_KEY}_guest`, null);
+    writeStorageItem(LEGACY_STORAGE_KEY, null);
+    writeStorageItem(SESSION_KEY, null);
+}
+
 export async function logoutUser() {
     if (workCompletionTimer) clearTimeout(workCompletionTimer);
     workCompletionTimer = null;
+    const email = activeAuthSession?.email;
     activeAuthSession = null;
     memoryState = null;
-    writeStorageItem(SESSION_KEY, null);
+    purgeLocalUserData(email);
     try {
-        await supabase.auth.signOut();
+        // 'local' borra el token persistido aunque no haya red o el usuario ya no exista.
+        await supabase.auth.signOut({ scope: 'local' });
     } catch {
-        // Ignorar error de red al cerrar sesión
+        // Ignorar error al cerrar sesión
     }
     notifyListeners();
     notifyAuthListeners();
+}
+
+/** Elimina la cuenta en el servidor (Edge Function) y limpia todo rastro local. */
+export async function deleteAccount() {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error('Tu sesión ha caducado. Inicia sesión de nuevo.');
+    const { data, error } = await supabase.functions.invoke('delete-account', { method: 'POST' });
+    if (error || !data?.ok) throw new Error('No se pudo eliminar la cuenta. Inténtalo de nuevo más tarde.');
+    await logoutUser();
 }
 
 export function subscribeStore(listener) {

@@ -10,7 +10,10 @@ import {
     Platform,
     ActivityIndicator,
     ScrollView,
+    Linking,
+    AppState,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import DashboardScreen from './DashboardScreen';
 import AnalyticsScreen from './AnalyticsScreen';
 import WorkScreen from './WorkScreen';
@@ -22,6 +25,10 @@ import ProfileScreen from './ProfileScreen';
 import AuthOnboardingScreen from './AuthOnboardingScreen';
 import CelebrationOverlay from './CelebrationOverlay';
 import ProgressToast from './ProgressToast';
+import TutorialModal from './TutorialModal';
+import AuthLinkModal from './AuthLinkModal';
+import { handleAuthUrl } from './authLinks';
+import { setNotificationUser, evaluateNotifications, clearNotificationData } from './notifications';
 import { themeFor } from './theme';
 import {
     subscribeGoalCelebration,
@@ -30,6 +37,7 @@ import {
     subscribeAuth,
     getStoreState,
     logoutUser,
+    subscribeStore,
 } from './dataStore';
 
 const BOTTOM_TABS = [
@@ -48,6 +56,8 @@ export default function App() {
     const [celebration, setCelebration] = useState({ visible: false, goalTitle: '', message: '' });
     const [progressToast, setProgressToast] = useState(null);
     const [databaseStartupError, setDatabaseStartupError] = useState('');
+    const [tutorialVisible, setTutorialVisible] = useState(false);
+    const [authLinkResult, setAuthLinkResult] = useState(null);
 
     const refreshAuthProfileState = async (session) => {
         if (!session) {
@@ -107,6 +117,53 @@ export default function App() {
         };
     }, []);
 
+    // Deep links (organizator://auth/callback) y enlace de entrada en web/nativo.
+    useEffect(() => {
+        const process = async (url) => {
+            const result = await handleAuthUrl(url);
+            if (!result) return;
+            setAuthLinkResult(result);
+            if (result.kind !== 'error') {
+                const s = await getAuthSession();
+                if (s) { setAuthSession(s); await refreshAuthProfileState(s); }
+            }
+        };
+        Linking.getInitialURL().then((url) => url && process(url)).catch(() => {});
+        const sub = Linking.addEventListener('url', ({ url }) => process(url));
+        return () => sub.remove();
+    }, []);
+
+    // Tutorial: primera vez tras iniciar sesión (flag local por usuario).
+    const tutorialKey = authSession?.userId ? `@organizator_has_seen_tutorial_${authSession.userId}` : null;
+    useEffect(() => {
+        if (!tutorialKey || onboardingPending || databaseStartupError) return;
+        AsyncStorage.getItem(tutorialKey).then((v) => { if (v !== 'true') setTutorialVisible(true); }).catch(() => {});
+    }, [tutorialKey, onboardingPending, databaseStartupError]);
+
+    const closeTutorial = () => {
+        setTutorialVisible(false);
+        if (tutorialKey) AsyncStorage.setItem(tutorialKey, 'true').catch(() => {});
+    };
+
+    // Notificaciones locales: reevaluar al cambiar datos y al volver a primer plano.
+    useEffect(() => {
+        if (!authSession?.userId || onboardingPending) return undefined;
+        setNotificationUser(authSession.userId);
+        let timer = null;
+        const run = async () => evaluateNotifications(await getStoreState());
+        const schedule = () => { clearTimeout(timer); timer = setTimeout(run, 1500); };
+        schedule();
+        const unsubStore = subscribeStore(schedule);
+        const appSub = AppState.addEventListener('change', (st) => st === 'active' && schedule());
+        return () => { clearTimeout(timer); unsubStore(); appSub.remove(); };
+    }, [authSession?.userId, onboardingPending]);
+
+    useEffect(() => {
+        if (authSession) return;
+        clearNotificationData(null);
+        setNotificationUser(null);
+    }, [authSession]);
+
     const renderScreen = () => {
         switch (currentScreen) {
             case 'dashboard':
@@ -124,7 +181,7 @@ export default function App() {
             case 'calendar':
                 return <CalendarScreen onNavigate={setCurrentScreen} />;
             case 'profile':
-                return <ProfileScreen onNavigate={setCurrentScreen} />;
+                return <ProfileScreen onNavigate={setCurrentScreen} onShowTutorial={() => setTutorialVisible(true)} />;
             default:
                 return <DashboardScreen onNavigate={setCurrentScreen} />;
         }
@@ -185,6 +242,7 @@ export default function App() {
                         setCurrentScreen('dashboard');
                     }}
                 />
+                <AuthLinkModal result={authLinkResult} onClose={() => setAuthLinkResult(null)} />
             </SafeAreaView>
         );
     }
@@ -237,6 +295,8 @@ export default function App() {
                 </View>
             </View>
 
+            <AuthLinkModal result={authLinkResult} onClose={() => setAuthLinkResult(null)} />
+            <TutorialModal visible={tutorialVisible} onClose={closeTutorial} />
             <ProgressToast toast={progressToast} onHide={() => setProgressToast(null)} />
 
             <CelebrationOverlay

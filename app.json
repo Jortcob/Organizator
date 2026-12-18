@@ -15,7 +15,13 @@
           "cameraPermission": "Autoriza a Organizator a usar la cámara para leer etiquetas nutricionales."
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "expo-notifications",
+        {
+          "color": "#38BDF8"
+        }
+      ]
     ],
     "web": {
       "bundler": "metro",
